@@ -97,6 +97,7 @@ export default async function FinanceiroPage({
     sql<{ month: string }[]>`
       select distinct date_trunc('month', done_date)::date as month
       from ctl_cancellations where done_date is not null
+        and coalesce(status, '') !~* 'aguard|pendente'
     `,
   ]);
   const months = [
@@ -151,6 +152,7 @@ export default async function FinanceiroPage({
   `, sql<{ done_date: string | null; amount: string | null }[]>`
     select done_date, amount from ctl_cancellations
     where done_date >= ${monthDate} and done_date < ${monthEnd}
+      and coalesce(status, '') !~* 'aguard|pendente'
   `]);
   const summary = monthSummary(orders ?? [], asNumber(goal?.target_amount), selected);
   const slices = financeSlices(orders ?? [], selected);
@@ -230,7 +232,7 @@ export default async function FinanceiroPage({
             <div className="flex justify-between gap-3"><dt>Compra</dt><dd className="num">{brl(summary.custoCompra)}</dd></div>
             <div className="flex justify-between gap-3"><dt>Frete</dt><dd className="num">{brl(summary.frete)}</dd></div>
             <div className="flex justify-between gap-3"><dt>Alfândega</dt><dd className="num">{brl(summary.alfandega)}</dd></div>
-            <div className="flex justify-between gap-3"><dt className="text-muted">Taxa da máquina</dt><dd className="num text-muted">{brl(summary.taxaMaquina)}</dd></div>
+            <div className="flex justify-between gap-3"><dt className="text-muted">Taxa da máquina</dt><dd className="num text-muted">{summary.taxaMaquina === 0 && summary.semTaxa ? "Sem dados da operadora" : brl(summary.taxaMaquina)}</dd></div>
           </dl>
         </article>
         <article className="card stat stat-profit">
@@ -272,7 +274,7 @@ export default async function FinanceiroPage({
                   <td className="num text-danger">{brl(slice.summary.custoCompra)}</td>
                   <td className="num text-danger">{brl(slice.summary.frete)}</td>
                   <td className="num text-danger">{brl(slice.summary.alfandega)}</td>
-                  <td className="num text-danger">{brl(slice.summary.taxaMaquina)}</td>
+                  <td className="num text-danger">{slice.summary.taxaMaquina === 0 && slice.summary.semTaxa ? "—" : brl(slice.summary.taxaMaquina)}</td>
                   <td className="num text-danger">{brl(slice.summary.custoTotal)}</td>
                   <td className={`num ${slice.summary.resultado < 0 ? "text-danger" : "text-ok"}`}>
                     {brl(slice.summary.resultado)}
@@ -285,7 +287,7 @@ export default async function FinanceiroPage({
                 <td className="num text-danger">{brl(summary.custoCompra)}</td>
                 <td className="num text-danger">{brl(summary.frete)}</td>
                 <td className="num text-danger">{brl(summary.alfandega)}</td>
-                <td className="num text-danger">{brl(summary.taxaMaquina)}</td>
+                <td className="num text-danger">{summary.taxaMaquina === 0 && summary.semTaxa ? "—" : brl(summary.taxaMaquina)}</td>
                 <td className="num text-danger">{brl(summary.custoTotal)}</td>
                 <td className={`num ${summary.resultado < 0 ? "text-danger" : "text-ok"}`}>{brl(summary.resultado)}</td>
               </tr>

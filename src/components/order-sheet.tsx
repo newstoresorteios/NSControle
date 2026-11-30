@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { deleteOrder, patchOrder, requestAnaPurchase } from "@/app/(painel)/pedidos/actions";
 import { ConfirmDelete } from "@/components/confirm-delete";
-import { shortDate } from "@/lib/format";
+import { brl, shortDate } from "@/lib/format";
 import { canonicalOption, COMMERCIAL_STATUSES, ORIGINS, shipmentLabel, withCurrent } from "@/lib/lists";
 
 export type SheetMode = "pedidos" | "acompanhamento" | "rastreio" | "entregues";
@@ -20,6 +20,7 @@ export type SheetOrder = {
   supplier_name: string | null;
   supplier_purchase_date: string | null;
   purchased: boolean;
+  purchase_amount: string | null;
   cpf_linked: boolean;
   tax_paid: boolean;
   delivered: boolean;
@@ -107,6 +108,7 @@ function PedidosHead({ ana }: { ana: boolean }) {
       <th>Origem</th>
       {ana ? <th className="pin pin-ana">Ana</th> : null}
       <th className="check">Comprado</th>
+      <th className="num">Valor de compra</th>
       <th>ID</th>
       <th>Produto</th>
       <th>Rastreio</th>
@@ -142,6 +144,7 @@ function PedidosRow({ row, ana, returnTo }: { row: SheetOrder; ana: boolean; ret
       <td className="check">
         {editing ? <CheckCell name="purchased" checked={row.purchased} onSave={save.run} /> : mark(row.purchased)}
       </td>
+      <td className="num whitespace-nowrap">{row.purchase_amount == null ? "—" : brl(row.purchase_amount)}</td>
       <td>{editing ? <TextCell name="supplier_ref" value={row.supplier_ref} onSave={save.run} /> : clip(row.supplier_ref)}</td>
       <td className="wide">{editing ? <TextCell name="product_name" value={row.product_name} onSave={save.run} /> : clip(row.product_name)}</td>
       <td>{editing ? <TextCell name="tracking_code" value={row.tracking_code} onSave={save.run} /> : clip(row.tracking_code)}</td>

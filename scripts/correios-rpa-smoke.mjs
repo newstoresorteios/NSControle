@@ -150,7 +150,7 @@ async function upsertDb(env, payload) {
       where upper(trim(tracking_code)) = ${TRACKING}
       limit 2
     `;
-    const order = orders[0] || null;
+    const order = orders.length === 1 ? orders[0] : null;
     const run = await sql`
       insert into ctl_correios_scrape_runs (status, items_seen, items_upserted, boletos_saved, error_summary, finished_at)
       values (
@@ -164,6 +164,7 @@ async function upsertDb(env, payload) {
       returning id
     `;
     const runId = run[0].id;
+    if (!payload.ok) return { order, tax: null, boleto: null, runId };
 
     const status = payload.paymentStatus || (payload.pdfPath || payload.linha ? "boleto_generated" : "awaiting_payment");
 

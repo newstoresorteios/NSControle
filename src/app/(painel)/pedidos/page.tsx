@@ -36,7 +36,7 @@ const FILAS: Record<string, string> = {
 };
 
 const COLUMNS =
-  "id, label, order_key, origin, product_name, supplier_ref, supplier_name, supplier_purchase_date, purchased, cpf_linked, tax_paid, delivered, tracking_code, tracking_situation, tracking_alert, tracking_correios, tracking_event_at, tracking_checked_at, purchase_date, payment_date, commercial_status, supplier_days, notes_internal, notes_robot, notes_human, notes_tray, exists(select 1 from ctl_integration_purchase_requests r where r.order_id = ctl_orders.id) as ana_requested";
+  "id, label, order_key, origin, product_name, supplier_ref, supplier_name, supplier_purchase_date, purchased, purchase_amount, cpf_linked, tax_paid, delivered, tracking_code, tracking_situation, tracking_alert, tracking_correios, tracking_event_at, tracking_checked_at, purchase_date, payment_date, commercial_status, supplier_days, notes_internal, notes_robot, notes_human, notes_tray, exists(select 1 from ctl_integration_purchase_requests r where r.order_id = ctl_orders.id) as ana_requested";
 
 export default async function PedidosPage({
   searchParams,
@@ -387,6 +387,10 @@ async function taxPayments(sql: ReturnType<typeof db>, ids: string[]) {
       limit 1
     ) b on true
     where t.order_id in ${sql(ids)}
+      and not o.tax_paid
+      and coalesce(o.commercial_status, '') not ilike '%cancel%'
+      and t.payment_status in ('pending', 'awaiting_payment', 'boleto_pending', 'boleto_generated')
+      and upper(btrim(t.tracking_code)) = upper(btrim(o.tracking_code))
     order by t.order_id, t.updated_at desc
   `;
   } catch (error) {

@@ -96,6 +96,11 @@ test("taxa do meio de pagamento vira tarifa e não substitui valor já lançado"
     payment: { ...paid.payment, payment_method_rate: null },
   });
   assert.equal(checked?.payment_fee, null);
+  const orderFee = buildTrayDraft({
+    ...paid,
+    order: { ...paid.order, payment_method_rate: "19.75" },
+  });
+  assert.equal(orderFee?.payment_fee, 19.75);
   const kept = mergeTrayOrder(
     {
       id: "abc",

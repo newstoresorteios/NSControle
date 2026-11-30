@@ -246,7 +246,7 @@ export function buildTrayDraft(complete: TrayComplete): TrayDraft | null {
   const shipmentValue = money(shipping.shipment_value);
   const discount = money(order.discount);
   const taxes = money(order.taxes);
-  const paymentFee = positiveGatewayFee(payment.payment_method_rate);
+  const paymentFee = positiveGatewayFee(payment.payment_method_rate) ?? positiveGatewayFee(order.payment_method_rate);
   const records = Array.isArray(payment.records)
     ? payment.records.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
     : [];
