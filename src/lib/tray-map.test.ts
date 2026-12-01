@@ -405,3 +405,12 @@ test("a carga da segunda loja preserva a chave e limpa a quebra HTML", () => {
   assert.equal(draft?.label, "Pedido 531 · 1490060");
   assert.equal(draft?.product_name, "Relógio");
 });
+
+test("cancelamento da Tray prevalece sobre o rótulo comercial retornado", () => {
+  const draft = buildTrayDraft({
+    order: { id: 27008, status: "A ENVIAR VINDI", status_group: "cancelled", total: "781.39" },
+  });
+  assert.ok(draft);
+  assert.equal(draft.sale_amount, null);
+  assert.equal(mergeTrayOrder(null, draft).row.commercial_status, "CANCELADO");
+});

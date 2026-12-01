@@ -6,6 +6,7 @@ export default async function ApisPage() {
   await requireTeam();
   const groups = ["Consultar", "Gravar"] as const;
   const token = oneCopy(process.env.CLAUDE_API_TOKEN || "");
+  const mask = "\u2022".repeat(4);
   return (
     <div className="grid gap-5">
       <div>
@@ -22,7 +23,7 @@ export default async function ApisPage() {
         <h2 className="section-title">Senha de acesso</h2>
         <p className="mt-2 text-sm text-muted">Variável CLAUDE_API_TOKEN no servidor deste painel, na Vercel.</p>
         {token ? (
-          <p className="mt-3 overflow-x-auto whitespace-nowrap font-mono text-sm">{token.length > 4 ? `????${token.slice(-4)}` : "????"}</p>
+          <p className="mt-3 overflow-x-auto whitespace-nowrap font-mono text-sm">{token.length > 4 ? `${mask}${token.slice(-4)}` : mask}</p>
         ) : (
           <p className="mt-3 text-sm">A senha ainda não está configurada neste servidor.</p>
         )}

@@ -137,29 +137,30 @@ export async function claudeGet(url: URL) {
         )
     `;
     const summary = monthSummary(orders, null, month);
+    const cents = (amount: number) => Number(amount.toFixed(2));
     return {
       mes: month,
-      venda: summary.vendas,
-      compra: summary.custoCompra,
-      frete: summary.frete,
-      alfandega: summary.alfandega,
-      taxa_pagamento: summary.taxaMaquina,
-      custo: summary.custoTotal,
-      lucro: summary.resultado,
+      venda: cents(summary.vendas),
+      compra: cents(summary.custoCompra),
+      frete: cents(summary.frete),
+      alfandega: cents(summary.alfandega),
+      taxa_pagamento: cents(summary.taxaMaquina),
+      custo: cents(summary.custoTotal),
+      lucro: cents(summary.resultado),
       sem_compra: summary.semCompra,
       sem_alfandega: summary.semAlfandega,
       sem_envio: summary.semEnvio,
-      loja_nova: summary.vendasLoja,
-      loja_antiga: summary.vendasEncomenda,
-      total: summary.vendasLojas,
+      loja_nova: cents(summary.vendasLoja),
+      loja_antiga: cents(summary.vendasEncomenda),
+      total: cents(summary.vendasLojas),
       lojas: financeSlices(orders, month).map((slice) => ({
         loja: slice.label,
-        venda: slice.summary.vendas,
-        compra: slice.summary.custoCompra,
-        frete: slice.summary.frete,
-        alfandega: slice.summary.alfandega,
-        taxa_pagamento: slice.summary.taxaMaquina,
-        lucro: slice.summary.resultado,
+        venda: cents(slice.summary.vendas),
+        compra: cents(slice.summary.custoCompra),
+        frete: cents(slice.summary.frete),
+        alfandega: cents(slice.summary.alfandega),
+        taxa_pagamento: cents(slice.summary.taxaMaquina),
+        lucro: cents(slice.summary.resultado),
       })),
     };
   }

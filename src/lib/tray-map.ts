@@ -349,7 +349,7 @@ export function mergeTrayOrder(
         origin: draft.origin,
         reference: draft.reference,
         product_name: draft.product_name,
-        commercial_status: statusFromStore(draft.commercial_status),
+        commercial_status: draft.cancelled ? "CANCELADO" : statusFromStore(draft.commercial_status),
         purchased: false,
         cpf_linked: false,
         tax_paid: false,
@@ -385,8 +385,8 @@ export function mergeTrayOrder(
   const confirmsPendingPayment = draft.sale_amount != null &&
     (incomingStatus === "A ENVIAR" || incomingStatus === "A ENVIAR VINDI") &&
     /^(AGUARDANDO|PENDENTE$|EM MONITORAMENTO$)/i.test(existing.commercial_status ?? "");
-  if (draft.cancelled && draft.commercial_status) {
-    row.commercial_status = draft.commercial_status;
+  if (draft.cancelled) {
+    row.commercial_status = "CANCELADO";
   } else if (incomingStatus && (!existing.commercial_status || confirmsPendingPayment || !sheetOwned)) {
     row.commercial_status = incomingStatus;
   }
