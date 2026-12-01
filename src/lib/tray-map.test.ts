@@ -395,3 +395,13 @@ test("status ENVIADO da loja não entra na ficha nem substitui o status escolhid
   };
   assert.equal(mergeTrayOrder(existing, draft).row.commercial_status, undefined);
 });
+
+test("a carga da segunda loja preserva a chave e limpa a quebra HTML", () => {
+  const draft = buildTrayDraft({
+    order: { id: 531, status: "A ENVIAR", total: "120.00", has_payment: true },
+    products: [{ name: "Relógio<br />", quantity: 1 }],
+  }, "1490060");
+  assert.equal(draft?.order_key, "1490060:531");
+  assert.equal(draft?.label, "Pedido 531 · 1490060");
+  assert.equal(draft?.product_name, "Relógio");
+});

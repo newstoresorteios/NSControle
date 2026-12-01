@@ -64,11 +64,12 @@ export async function saveNote(data: FormData) {
   await requireTeam();
   const month = monthDate(data, "month");
   const parsed = orderKey(text(data, "order_key"));
+  const sale = money(data, "sale_amount");
   const purchase = money(data, "purchase_amount");
   const tax = money(data, "payment_fee");
   const freight = money(data, "shipping_cost");
   try {
-    if (!month || !parsed || purchase === false || tax === false || freight === false) {
+    if (!month || !parsed || sale === false || purchase === false || tax === false || freight === false) {
       throw new Error("Informe o mês, o número do pedido e valores válidos.");
     }
     const platform = text(data, "platform");
@@ -88,6 +89,7 @@ export async function saveNote(data: FormData) {
           platform = ${platform},
           purchased = ${purchased},
           tracking_code = ${tracking},
+          sale_amount = ${sale},
           purchase_amount = ${purchase},
           payment_fee = ${tax},
           shipping_cost = ${freight},
@@ -102,10 +104,10 @@ export async function saveNote(data: FormData) {
       await sql`
         insert into ctl_intermediation_notes (
           month, line_no, order_key, label, platform, purchased, tracking_code,
-          purchase_amount, payment_fee, shipping_cost, purchase_done, order_id
+          sale_amount, purchase_amount, payment_fee, shipping_cost, purchase_done, order_id
         ) values (
           ${month}, ${next.line_no}, ${parsed.key}, ${parsed.label}, ${platform}, ${purchased}, ${tracking},
-          ${purchase}, ${tax}, ${freight}, ${purchase == null && tax == null && freight == null && purchased}, ${linked}
+          ${sale}, ${purchase}, ${tax}, ${freight}, ${purchase == null && tax == null && freight == null && purchased}, ${linked}
         )
       `;
     }

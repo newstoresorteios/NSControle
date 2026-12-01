@@ -16,14 +16,19 @@ type NoteRow = {
   purchase_amount: string | null;
   payment_fee: string | null;
   shipping_cost: string | null;
-  gain_amount: string | null;
   settled: boolean | null;
   purchase_done: boolean;
   order_id: string | null;
   order_label: string | null;
-  order_sale: string | null;
-  order_gain: string | null;
+  sale_amount: string | null;
 };
+
+function noteGain(note: NoteRow) {
+  const sale = asNumber(note.sale_amount);
+  const purchase = asNumber(note.purchase_amount);
+  if (note.settled === false || sale == null || purchase == null) return null;
+  return sale - purchase - (asNumber(note.payment_fee) ?? 0) - (asNumber(note.shipping_cost) ?? 0);
+}
 
 function purchaseCell(note: NoteRow) {
   if (asNumber(note.purchase_amount) != null) return brl(note.purchase_amount);
@@ -72,23 +77,23 @@ export default async function IntermediacaoPage({
   const notes = await sql<NoteRow[]>`
     select
       n.id, n.line_no, n.order_key, n.label, n.platform, n.purchased, n.tracking_code,
-      n.purchase_amount, n.payment_fee, n.shipping_cost, n.gain_amount, n.settled, n.purchase_done,
-      n.order_id, o.label as order_label, o.sale_amount as order_sale, o.gain_amount as order_gain
+      n.purchase_amount, n.payment_fee, n.shipping_cost, n.settled, n.purchase_done,
+      n.order_id, o.label as order_label, n.sale_amount as sale_amount
     from ctl_intermediation_notes n
     left join ctl_orders o on o.id = n.order_id
     where n.month = ${`${selected}-01`}
     order by (n.purchase_amount is null and n.payment_fee is null and n.shipping_cost is null), n.line_no
   `;
-  const withMoney = notes.filter((note) => asNumber(note.purchase_amount) != null || asNumber(note.payment_fee) != null || asNumber(note.shipping_cost) != null);
-  const archived = notes.filter((note) => note.purchase_done && asNumber(note.purchase_amount) == null && asNumber(note.payment_fee) == null && asNumber(note.shipping_cost) == null);
+  const withMoney = notes.filter((note) => noteGain(note) != null);
+  const archived = notes.filter((note) => note.purchase_done && note.sale_amount == null && asNumber(note.purchase_amount) == null && asNumber(note.payment_fee) == null && asNumber(note.shipping_cost) == null);
   const historico = params.historico === "1";
   const shown = historico ? notes : notes.filter((note) => !archived.includes(note));
   const editing = params.nota ? notes.find((note) => note.id === params.nota) ?? null : null;
   const purchaseTotal = withMoney.reduce((sum, note) => sum + (asNumber(note.purchase_amount) ?? 0), 0);
   const feeTotal = withMoney.reduce((sum, note) => sum + (asNumber(note.payment_fee) ?? 0), 0);
   const freightTotal = withMoney.reduce((sum, note) => sum + (asNumber(note.shipping_cost) ?? 0), 0);
-  const saleTotal = withMoney.reduce((sum, note) => sum + (asNumber(note.order_sale) ?? 0), 0);
-  const gainTotal = withMoney.reduce((sum, note) => sum + (asNumber(note.order_gain) ?? asNumber(note.gain_amount) ?? 0), 0);
+  const saleTotal = withMoney.reduce((sum, note) => sum + (asNumber(note.sale_amount) ?? 0), 0);
+  const gainTotal = withMoney.reduce((sum, note) => sum + (noteGain(note) ?? 0), 0);
 
   return (
     <div className="grid gap-5">
@@ -96,7 +101,7 @@ export default async function IntermediacaoPage({
         <div>
           <h1 className="page-title">Notas de intermediação · {monthRef(selected)}</h1>
           <p className="max-w-3xl text-sm text-muted">
-            A venda vem da ficha do pedido. O ganho é a venda menos a compra, a alfândega e o frete. {shown.length} {shown.length === 1 ? "linha" : "linhas"} neste mês{withMoney.length ? `, ${withMoney.length} com valor` : ""}.
+            Informe a venda da pe?a intermediada. O ganho é a venda menos a compra, a alfândega e o frete. {shown.length} {shown.length === 1 ? "linha" : "linhas"} neste mês{withMoney.length ? `, ${withMoney.length} com venda e compra v?lidas` : ""}.
           </p>
         </div>
         <nav className="flex flex-wrap gap-2">
@@ -121,6 +126,7 @@ export default async function IntermediacaoPage({
           <input name="purchased" type="checkbox" defaultChecked={editing?.purchased ?? false} />
           Comprado
         </label>
+        <label>Venda da pe?a<input name="sale_amount" inputMode="decimal" defaultValue={moneyValue(editing?.sale_amount ?? null)} /></label>
         <label>Valor comprado<input name="purchase_amount" inputMode="decimal" defaultValue={moneyValue(editing?.purchase_amount ?? null)} /></label>
         <label>Taxa / alfândega<input name="payment_fee" inputMode="decimal" defaultValue={moneyValue(editing?.payment_fee ?? null)} /></label>
         <label>Frete<input name="shipping_cost" inputMode="decimal" defaultValue={moneyValue(editing?.shipping_cost ?? null)} /></label>
@@ -149,7 +155,7 @@ export default async function IntermediacaoPage({
         <article className="card stat stat-cost">
           <p className="kicker">Valor comprado</p>
           <p className="num mt-2 text-3xl font-medium tracking-tight">{brl(purchaseTotal)}</p>
-          <p className="mt-1 text-sm text-muted">{withMoney.length} {withMoney.length === 1 ? "nota com valor" : "notas com valor"}</p>
+          <p className="mt-1 text-sm text-muted">{withMoney.length} {withMoney.length === 1 ? "nota com venda e compra v?lidas" : "notas com venda e compra v?lidas"}</p>
         </article>
         <article className="card stat stat-warn">
           <p className="kicker">Alfândega</p>
@@ -164,7 +170,7 @@ export default async function IntermediacaoPage({
         <article className="card stat stat-sale">
           <p className="kicker">Venda</p>
           <p className="num mt-2 text-3xl font-medium tracking-tight">{brl(saleTotal)}</p>
-          <p className="mt-1 text-sm text-muted">Preço de venda da ficha</p>
+          <p className="mt-1 text-sm text-muted">Valor das peças intermediadas</p>
         </article>
         <article className="card stat stat-profit">
           <p className="kicker">Ganho</p>
@@ -198,11 +204,11 @@ export default async function IntermediacaoPage({
                 <td>{note.platform || "—"}</td>
                 <td>{note.purchased ? "Sim" : "Não"}</td>
                 <td className="num">{note.tracking_code || "—"}</td>
-                <td className="num">{brl(note.order_sale)}</td>
+                <td className="num">{brl(note.settled === false ? null : note.sale_amount)}</td>
                 <td className="num">{purchaseCell(note)}</td>
                 <td className="num">{brl(note.payment_fee)}</td>
                 <td className="num">{brl(note.shipping_cost)}</td>
-                <td className="num">{brl(note.order_gain ?? note.gain_amount)}</td>
+                <td className="num">{brl(noteGain(note))}</td>
                 <td>{settledCell(note.settled)}</td>
                 <td>
                   {note.order_id ? (

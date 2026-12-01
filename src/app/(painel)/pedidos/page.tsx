@@ -21,7 +21,7 @@ function pageSizeOf(value: string | undefined) {
 
 const ABAS: { id: SheetMode; label: string; hint: string }[] = [
   { id: "pedidos", label: "Pedidos", hint: "Somente pedidos aprovados do mês, com compra ainda em aberto." },
-  { id: "acompanhamento", label: "Acompanhamento", hint: "Pedidos em aberto. Quem já tem rastreio sai da fila sem status e aparece em Rastreio." },
+  { id: "acompanhamento", label: "Acompanhamento", hint: "Pedidos em aberto. Pedidos com rastreio aparecem em Rastreio." },
   { id: "rastreio", label: "Rastreio", hint: "Códigos que ainda não foram marcados como entregues." },
   { id: "entregues", label: "Entregues", hint: "Arquivo. Desmarcar Entregue devolve o pedido para a lista aberta." },
 ];
@@ -53,6 +53,7 @@ export default async function PedidosPage({
     tamanho?: string;
     mes?: string;
     loja?: string;
+    envio?: string;
     erro?: string;
     ok?: string;
   }>;
@@ -73,6 +74,7 @@ export default async function PedidosPage({
   const digits = orderDigits(numero);
   const textSearch = Boolean(numero || nome || idref || legacy);
   const loja = params.loja === "ns" || params.loja === "newstore" ? params.loja : "";
+  const envio = aba === "rastreio" && (params.envio === "nacional" || params.envio === "importacao") ? params.envio : "";
   const monthParam = (params.mes || "").trim();
   const month = monthParam === "todos" || textSearch
     ? ""
@@ -102,6 +104,7 @@ export default async function PedidosPage({
     fila: params.fila ?? "",
     month,
     loja,
+    envio,
   };
   const [found, counted, macroRows, monthRows] = await Promise.all([
     sql<RawOrder[]>`
@@ -131,9 +134,10 @@ export default async function PedidosPage({
         coalesce(sum(import_tax), 0) as alfandega,
         coalesce(sum(shipping_cost), 0) as frete,
         coalesce(sum(payment_fee), 0) as taxa,
-        coalesce(sum(gain_amount), 0) as lucro
+        coalesce(sum(coalesce(sale_amount, 0) - coalesce(purchase_amount, 0)
+          - coalesce(import_tax, 0) - coalesce(shipping_cost, 0) - coalesce(payment_fee, 0)), 0) as lucro
       from ctl_orders
-      ${sheetWhere(sql, filters)}
+      ${sheetWhere(sql, aba === "pedidos" && month && !filteringForTotals(filters) ? { ...filters, aba: "financeiro" } : filters)}
     `,
     sql<{ month: string }[]>`
       select to_char(finance_month, 'YYYY-MM') as month
@@ -164,8 +168,8 @@ export default async function PedidosPage({
   const macro = macroRows[0];
   const months = monthRows.map((row) => row.month);
   const hint = ABAS.find((item) => item.id === aba)?.hint;
-  const listQuery = { aba, numero, nome, idref, com_id: comId, fila: params.fila, tamanho: pageSize, mes: month || (monthParam === "todos" ? "todos" : ""), loja };
-  const filtering = Boolean(numero || nome || idref || comId || legacy || params.fila || loja || monthParam === "todos" || (month && month !== saoPauloMonth()));
+  const listQuery = { aba, numero, nome, idref, com_id: comId, fila: params.fila, tamanho: pageSize, mes: month || (monthParam === "todos" ? "todos" : ""), loja, envio };
+  const filtering = Boolean(numero || nome || idref || comId || legacy || params.fila || loja || envio || monthParam === "todos" || (month && month !== saoPauloMonth()));
   const summary = filterSummary({ numero, nome, idref, comId, legacy, fila: params.fila, month });
 
   return (
@@ -245,6 +249,16 @@ export default async function PedidosPage({
             <option value="ns">NS Relógios</option>
           </select>
         </label>
+        {aba === "rastreio" ? (
+          <label className="grid gap-1 text-sm">
+            Tipo de envio
+            <select name="envio" defaultValue={envio}>
+              <option value="">Todos</option>
+              <option value="nacional">Nacional</option>
+              <option value="importacao">Importação</option>
+            </select>
+          </label>
+        ) : null}
         <label className="grid gap-1 text-sm">
           Mês
           <select name="mes" defaultValue={month || "todos"}>
@@ -403,6 +417,10 @@ async function taxPayments(sql: ReturnType<typeof db>, ids: string[]) {
   return payments;
 }
 
+function filteringForTotals(filters: SheetFilters) {
+  return Boolean(filters.textSearch || filters.comId || filters.fila || filters.loja);
+}
+
 type SheetFilters = {
   numero: string;
   nome: string;
@@ -415,7 +433,8 @@ type SheetFilters = {
   digits: string;
   comId: "" | "com" | "sem";
   textSearch: boolean;
-  aba: SheetMode;
+  aba: SheetMode | "financeiro";
+  envio: "" | "nacional" | "importacao";
   fila: string;
   month: string;
   loja: "" | "ns" | "newstore";
@@ -478,26 +497,35 @@ function idPresenceClause(sql: SqlTag, filters: SheetFilters) {
 
 function abaClause(sql: SqlTag, filters: SheetFilters) {
   if (filters.textSearch || filters.fila === "sem_rastreio" || filters.fila === "a_enviar") return sql``;
+  if (filters.aba === "financeiro") return sql``;
   if (filters.aba === "pedidos") {
-    return sql`and delivered = false and (origin is not null or tray_modified_at is not null)`;
+    return sql`and delivered = false and purchased is not true and (origin is not null or tray_modified_at is not null)`;
   }
   if (filters.aba === "acompanhamento") {
-    return sql`and (
+    return sql`and delivered = false
+    and nullif(btrim(tracking_code), '') is null and (
       commercial_status in ${sql(OPEN_COMMERCIAL_STATUSES)}
       or (
-        delivered = false
-        and data_source in ('tray', 'bi')
+        data_source in ('tray', 'bi')
         and (commercial_status is null or btrim(commercial_status) = '')
-        and nullif(btrim(coalesce(tracking_code, '')), '') is null
       )
     )`;
   }
-  if (filters.aba === "rastreio") return sql`and delivered = false and tracking_code is not null`;
+  if (filters.aba === "rastreio") {
+    const national = sql`(coalesce(origin, '') in ('Brasil', 'Pronta entrega')
+      or btrim(tracking_code) ~* '^(AD|AE|AB)[0-9]{9}BR$')`;
+    const shipment = filters.envio === "nacional" ? sql`and ${national}`
+      : filters.envio === "importacao" ? sql`and not ${national}
+        and btrim(tracking_code) ~* '^(LX|NN|LA|LW)[0-9]{9}[A-Z]{2}$|^1Z[A-Z0-9]{16}$'`
+      : sql``;
+    return sql`and delivered = false and nullif(btrim(tracking_code), '') is not null
+      and coalesce(commercial_status, '') not ilike '%cancel%' ${shipment}`;
+  }
   return sql`and delivered = true`;
 }
 
 function approvedClause(sql: SqlTag, filters: SheetFilters) {
-  if (filters.aba !== "pedidos" || filters.textSearch) return sql``;
+  if ((filters.aba !== "pedidos" && filters.aba !== "financeiro") || filters.textSearch) return sql``;
   return sql`and coalesce(commercial_status, '') !~* ${FINANCE_STATUS_OUT}
     and (data_source is distinct from 'tray' or sale_amount is not null or payment_date is not null)`;
 }
@@ -505,6 +533,7 @@ function approvedClause(sql: SqlTag, filters: SheetFilters) {
 function monthClause(sql: SqlTag, filters: SheetFilters) {
   if (!filters.month) return sql``;
   const start = `${filters.month}-01`;
+  if (filters.aba === "financeiro") return sql`and finance_month = ${start}::date`;
   const next = nextMonth(filters.month);
   return sql`and (
     finance_month = ${start}::date
@@ -631,6 +660,7 @@ function href(params: {
   tamanho?: number;
   mes?: string;
   loja?: string;
+  envio?: string;
 }) {
   const search = new URLSearchParams();
   if (params.aba) search.set("aba", params.aba);
@@ -640,6 +670,7 @@ function href(params: {
   if (params.com_id === "com" || params.com_id === "sem") search.set("com_id", params.com_id);
   if (params.fila) search.set("fila", params.fila);
   if (params.mes) search.set("mes", params.mes);
+  if (params.envio) search.set("envio", params.envio);
   if (params.loja === "ns" || params.loja === "newstore") search.set("loja", params.loja);
   if (params.tamanho && params.tamanho !== DEFAULT_PAGE_SIZE) search.set("tamanho", String(params.tamanho));
   if (params.page && params.page > 1) search.set("page", String(params.page));

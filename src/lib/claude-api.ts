@@ -5,7 +5,7 @@ import { db } from "@/lib/db";
 import { API_CALLS } from "@/lib/api-catalog";
 import { FINANCE_STATUS_OUT, financeSlices, monthSummary } from "@/lib/finance";
 import { asNumber } from "@/lib/format";
-import { COMMERCIAL_STATUSES, INVENTORY_STATUSES, listedValue } from "@/lib/lists";
+import { COMMERCIAL_STATUSES, INVENTORY_STATUSES, SOURCING_STATUSES, listedValue } from "@/lib/lists";
 import { oneCopy, validUuid } from "@/lib/operational";
 import { USER_EMAIL_HEADER, USER_ID_HEADER, requestUser } from "@/lib/request-user";
 
@@ -39,7 +39,7 @@ export async function claudePanelAllowed() {
 }
 
 function monthOf(value: string | null) {
-  if (value && /^\d{4}-\d{2}$/.test(value)) return value;
+  if (value && /^\d{4}-(0[1-9]|1[0-2])$/.test(value)) return value;
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "America/Sao_Paulo",
     year: "numeric",
@@ -69,11 +69,19 @@ function limitOf(value: string | null, fallback: number) {
   return Math.min(parsed, 200);
 }
 
+function offsetOf(url: URL, limit: number) {
+  const rawOffset = url.searchParams.get("offset");
+  const page = Number(url.searchParams.get("pagina") ?? 1);
+  const offset = rawOffset === null ? (page - 1) * limit : Number(rawOffset);
+  return Number.isSafeInteger(offset) && offset >= 0 && offset <= 2_147_483_647 ? offset : 0;
+}
+
 function orderNumber(value: string) {
   const folded = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const qualified = folded.match(/^(\d+:\d+)$/);
   const labeled = folded.match(/^pedido\s+(\d+)\b/);
   const bare = folded.match(/^(\d+)\b/);
-  const key = labeled?.[1] || bare?.[1];
+  const key = qualified?.[1] || labeled?.[1] || bare?.[1];
   return key ? { key, label: value.trim().slice(0, 120) } : null;
 }
 
@@ -92,7 +100,7 @@ export async function claudeGet(url: URL) {
     return {
       recursos: API_CALLS.filter((call) => call.method === "GET").map((call) => call.id),
       gravacao: API_CALLS.filter((call) => call.method === "POST").map((call) => call.id),
-      pesquisa: "mes=AAAA-MM, pedido=número, q=trecho, limite=até 200",
+      pesquisa: "mes=AAAA-MM, pedido=número, q=trecho, limite=até 200, offset ou pagina",
     };
   }
   if (recurso === "estoque") return listStock(url);
@@ -112,8 +120,13 @@ export async function claudeGet(url: URL) {
       payment_fee: string | null;
       shipping_cost: string | null;
       import_tax: string | null;
+      delivered: boolean;
+      tracking_code: string | null;
+      tracking_situation: string | null;
+      tax_identified_at: string | null;
     }>>`
-      select flow, order_key, label, origin, sale_amount, purchase_amount, payment_fee, shipping_cost, import_tax
+      select flow, order_key, label, origin, sale_amount, purchase_amount, payment_fee, shipping_cost, import_tax,
+        delivered, tracking_code, tracking_situation, tax_identified_at
       from ctl_orders
       where finance_month = ${`${month}-01`}
         and coalesce(commercial_status, '') !~* ${FINANCE_STATUS_OUT}
@@ -165,38 +178,50 @@ export async function claudeGet(url: URL) {
     const pedido = (url.searchParams.get("pedido") || "").trim();
     const q = (url.searchParams.get("q") || "").trim();
     const month = url.searchParams.get("mes");
-    const useMonth = !pedido && !q ? monthOf(month) : month && /^\d{4}-\d{2}$/.test(month) ? month : "";
+    const useMonth = !pedido && !q ? monthOf(month) : month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : "";
     const start = useMonth ? `${useMonth}-01` : null;
     const next = useMonth
       ? new Date(Date.UTC(Number(useMonth.slice(0, 4)), Number(useMonth.slice(5, 7)), 1)).toISOString().slice(0, 10)
       : null;
-    const needle = like(q || pedido);
-    const rows = await sql`
-      select order_key, label, origin, product_name, commercial_status, sale_amount, purchase_amount,
-        payment_fee, shipping_cost, import_tax, tracking_code, payment_date, purchased
-      from ctl_orders
+    const needle = like(q);
+    const limit = limitOf(url.searchParams.get("limite"), 100);
+    const offset = offsetOf(url, limit);
+    const filter = sql`
       where coalesce(commercial_status, '') !~* ${FINANCE_STATUS_OUT}
         and (data_source is distinct from 'tray' or sale_amount is not null or payment_date is not null)
         and (
           ${useMonth === ""}
-          or finance_month = ${start}
+          or finance_month = ${start}::date
           or (
             finance_month is null
-            and coalesce(payment_date, purchase_date) >= ${start}
-            and coalesce(payment_date, purchase_date) < ${next}
+            and coalesce(payment_date, purchase_date) >= ${start}::date
+            and coalesce(payment_date, purchase_date) < ${next}::date
           )
         )
         and (
-          ${q || pedido} = ''
+          ${pedido} = '' or order_key = ${pedido}
+          or (order_key ~ '^[0-9]+:[0-9]+$' and split_part(order_key, ':', 2) = ${pedido})
+        )
+        and (
+          ${q} = ''
           or order_key ilike ${needle}
           or coalesce(label, '') ilike ${needle}
           or coalesce(product_name, '') ilike ${needle}
           or coalesce(tracking_code, '') ilike ${needle}
         )
-      order by order_key desc
-      limit ${limitOf(url.searchParams.get("limite"), 100)}
     `;
-    return { mes: useMonth || null, total: rows.length, pedidos: rows };
+    const [rows, [count]] = await Promise.all([
+      sql`
+        select order_key, label, origin, regexp_replace(product_name, '<br[[:space:]]*/?>', ' ', 'gi') as product_name,
+          commercial_status, sourcing_status, sale_amount, purchase_amount,
+          payment_fee, shipping_cost, import_tax, tracking_code, payment_date, purchased
+        from ctl_orders ${filter}
+        order by order_key desc, id
+        limit ${limit} offset ${offset}
+      `,
+      sql<{ total: number }[]>`select count(*)::int as total from ctl_orders ${filter}`,
+    ]);
+    return { mes: useMonth || null, total: count.total, limite: limit, offset, pedidos: rows };
   }
   return { erro: "recurso_desconhecido" };
 }
@@ -231,11 +256,12 @@ async function listStock(url: URL) {
 
 async function listNotes(url: URL) {
   const month = url.searchParams.get("mes");
-  const useMonth = month && /^\d{4}-\d{2}$/.test(month) ? `${month}-01` : "";
+  const useMonth = month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? `${month}-01` : "";
   const pedido = (url.searchParams.get("pedido") || "").trim();
   const rows = await db()`
     select month, line_no, order_key, label, platform, purchased, tracking_code,
-      purchase_amount as compra, payment_fee as alfandega, shipping_cost as frete
+      sale_amount as venda, purchase_amount as compra, payment_fee as alfandega, shipping_cost as frete,
+      case when settled is distinct from false then sale_amount - purchase_amount - coalesce(payment_fee, 0) - coalesce(shipping_cost, 0) end as ganho
     from ctl_intermediation_notes
     where (${useMonth === ""} or month = ${useMonth || null})
       and (${pedido} = '' or order_key ilike ${like(pedido)} or coalesce(label, '') ilike ${like(pedido)})
@@ -260,18 +286,29 @@ async function listPayments(url: URL) {
 }
 
 async function listCancellations(url: URL) {
+  const sql = db();
   const q = (url.searchParams.get("q") || "").trim();
-  const rows = await db()`
-    select order_key, model, amount, due_date, done_date, reason, status, gateway
-    from ctl_cancellations
-    where ${q} = ''
-      or coalesce(order_key, '') ilike ${like(q)}
-      or coalesce(model, '') ilike ${like(q)}
-      or coalesce(status, '') ilike ${like(q)}
-    order by coalesce(done_date, due_date) desc nulls last
-    limit ${limitOf(url.searchParams.get("limite"), 100)}
+  const month = url.searchParams.get("mes");
+  const start = month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? `${month}-01` : null;
+  const limit = limitOf(url.searchParams.get("limite"), 100);
+  const offset = offsetOf(url, limit);
+  const filter = sql`
+    where (${start}::date is null or date_trunc('month', coalesce(done_date, due_date, timezone('America/Sao_Paulo', created_at)::date))::date = ${start}::date)
+      and (${q} = ''
+        or coalesce(order_key, '') ilike ${like(q)}
+        or coalesce(model, '') ilike ${like(q)}
+        or coalesce(status, '') ilike ${like(q)})
   `;
-  return { total: rows.length, cancelamentos: rows };
+  const [rows, [count]] = await Promise.all([
+    sql`
+      select order_key, model, amount, due_date, done_date, reason, status, gateway
+      from ctl_cancellations ${filter}
+      order by coalesce(done_date, due_date, timezone('America/Sao_Paulo', created_at)::date) desc, id
+      limit ${limit} offset ${offset}
+    `,
+    sql<{ total: number }[]>`select count(*)::int as total from ctl_cancellations ${filter}`,
+  ]);
+  return { total: count.total, limite: limit, offset, cancelamentos: rows };
 }
 
 async function listTradeIns(url: URL) {
@@ -322,11 +359,12 @@ async function createStock(body: Record<string, unknown>) {
 async function createNote(body: Record<string, unknown>) {
   const month = text(body.mes, 7);
   const parsed = orderNumber(text(body.pedido, 120));
-  if (!/^\d{4}-\d{2}$/.test(month) || !parsed) return { status: 400, body: { ok: false, erro: "mes_e_pedido_obrigatorios" } };
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || !parsed) return { status: 400, body: { ok: false, erro: "mes_e_pedido_obrigatorios" } };
+  const sale = body.venda == null ? null : money(body.venda);
   const purchase = body.compra == null ? null : money(body.compra);
   const tax = body.alfandega == null ? null : money(body.alfandega);
   const freight = body.frete == null ? null : money(body.frete);
-  if ((body.compra != null && purchase == null) || (body.alfandega != null && tax == null) || (body.frete != null && freight == null)) {
+  if ((body.venda != null && sale == null) || (body.compra != null && purchase == null) || (body.alfandega != null && tax == null) || (body.frete != null && freight == null)) {
     return { status: 400, body: { ok: false, erro: "valor_invalido" } };
   }
   const platform = text(body.plataforma, 80) || null;
@@ -343,10 +381,10 @@ async function createNote(body: Record<string, unknown>) {
   await sql`
     insert into ctl_intermediation_notes (
       month, line_no, order_key, label, platform, purchased, tracking_code,
-      purchase_amount, payment_fee, shipping_cost, purchase_done, order_id
+      sale_amount, purchase_amount, payment_fee, shipping_cost, purchase_done, order_id
     ) values (
       ${`${month}-01`}, ${line}, ${parsed.key}, ${parsed.label}, ${platform}, ${purchased}, ${tracking},
-      ${purchase}, ${tax}, ${freight}, ${purchase == null && tax == null && freight == null && purchased}, ${order?.id ?? null}
+      ${sale}, ${purchase}, ${tax}, ${freight}, ${purchase == null && tax == null && freight == null && purchased}, ${order?.id ?? null}
     )
   `;
   if (order) {
@@ -393,8 +431,12 @@ async function correctOrder(body: Record<string, unknown>) {
   if (sent("venda") && sale == null) return { status: 400, body: { ok: false, erro: "venda_invalida" } };
   const tracking = sent("rastreio") ? text(body.rastreio, 80) : "";
   if (sent("rastreio") && !tracking) return { status: 400, body: { ok: false, erro: "rastreio_invalido" } };
+  const sourcing = listedValue(SOURCING_STATUSES, body.status_compra);
+  if (body.status_compra != null && !sourcing) {
+    return { status: 400, body: { ok: false, erro: "status_compra_invalido" } };
+  }
   const purchased = typeof body.comprado === "boolean" ? body.comprado : null;
-  if (!status && purchase == null && sale == null && !tracking && purchased == null) {
+  if (!status && !sourcing && purchase == null && sale == null && !tracking && purchased == null) {
     return { status: 400, body: { ok: false, erro: "nada_para_alterar" } };
   }
   const order = await findOrder(key);
@@ -414,7 +456,7 @@ async function correctOrder(body: Record<string, unknown>) {
         when ${purchased === false} then false
         else purchased
       end,
-      sourcing_status = case when ${purchased === true} then 'COMPRADO' else sourcing_status end
+      sourcing_status = coalesce(${sourcing}, case when ${purchased === true} then 'COMPRADO' else sourcing_status end)
     where id = ${order.id}
     returning order_key, commercial_status, sourcing_status, sale_amount, purchase_amount, tracking_code, purchased
   `;
@@ -473,6 +515,10 @@ export async function claudePost(body: Record<string, unknown>) {
   const tracking = typeof body.rastreio === "string" ? body.rastreio.trim().slice(0, 80) : "";
   const origin = typeof body.origem === "string" ? body.origem.trim().slice(0, 80) : "";
   const note = typeof body.observacao === "string" ? body.observacao.trim().slice(0, 4000) : "";
+  const sourcing = listedValue(SOURCING_STATUSES, body.status_compra);
+  if (body.status_compra != null && !sourcing) {
+    return { status: 400, body: { ok: false, erro: "status_compra_invalido" } };
+  }
   const purchased = typeof body.comprado === "boolean" ? body.comprado : null;
   const sql = db();
   const [order] = await sql<{ id: string }[]>`
@@ -492,7 +538,7 @@ export async function claudePost(body: Record<string, unknown>) {
       origin = coalesce(nullif(btrim(origin), ''), nullif(${origin}, '')),
       notes_internal = coalesce(notes_internal, nullif(${note}, '')),
       purchased = case when ${purchased === true} then true else purchased end,
-      sourcing_status = case when ${purchased === true} then 'COMPRADO' else sourcing_status end
+      sourcing_status = coalesce(${sourcing}, case when ${purchased === true} then 'COMPRADO' else sourcing_status end)
     where id = ${order.id}
     returning order_key, commercial_status, sourcing_status, sale_amount, purchase_amount, payment_fee, shipping_cost, import_tax, tracking_code, origin, purchased
   `;

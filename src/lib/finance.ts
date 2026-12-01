@@ -17,6 +17,10 @@ export type MoneyOrder = {
   payment_fee: unknown;
   shipping_cost: unknown;
   import_tax: unknown;
+  delivered?: boolean | null;
+  tracking_code?: string | null;
+  tracking_situation?: string | null;
+  tax_identified_at?: unknown;
 };
 
 export type FinanceSlice = {
@@ -71,7 +75,7 @@ export type MonthSummary = {
 export function trayStoreOf(order: { order_key: string; label?: string | null }): "687890" | "1490060" | null {
   const qualified = /^(\d+):(\d+)$/.exec(order.order_key);
   if (qualified?.[1] === "1490060" || (order.label || "").includes("1490060")) return "1490060";
-  if (qualified) return null;
+  if (qualified) return qualified[1] === "687890" ? "687890" : null;
   return /^\d+$/.test(order.order_key) ? "687890" : null;
 }
 
@@ -129,10 +133,15 @@ function average(orders: MoneyOrder[], field: keyof MoneyOrder) {
   return values.reduce((total, value) => total + value, 0) / values.length;
 }
 
+export function needsImportTaxAmount(order: Pick<MoneyOrder, "order_key" | "label" | "origin" | "notes_internal" | "delivered" | "tracking_code" | "tracking_situation" | "tax_identified_at">) {
+  return !isSheetLojaNova(order) && !nationalShipment(order) && Boolean(order.tracking_code?.trim()) &&
+    Boolean(order.delivered || order.tax_identified_at || /taxad|tributad|entregue/i.test(order.tracking_situation ?? ""));
+}
+
 function missing(orders: MoneyOrder[], field: keyof MoneyOrder) {
   return orders.filter((order) => {
     if (asNumber(order.sale_amount) == null || asNumber(order[field]) != null) return false;
-    if (field === "import_tax" && nationalShipment(order)) return false;
+    if (field === "import_tax" && !needsImportTaxAmount(order)) return false;
     return true;
   }).length;
 }
@@ -145,10 +154,10 @@ export function monthSummary(
 ): MonthSummary {
   const storeOrders = orders.filter((order) => order.flow === "loja_nova" || order.flow === "encomenda");
   const vendasLoja = sumSales(storeOrders.filter(isSheetLojaNova));
-  const vendasEncomenda = sumSales(storeOrders);
+  const vendasEncomenda = sumSales(storeOrders.filter((order) => !isSheetLojaNova(order)));
   const vendasCreditos = sum(orders, "ns_creditos", "sale_amount");
   const vendasLojas = vendasLoja + vendasEncomenda;
-  const vendas = vendasEncomenda + vendasCreditos;
+  const vendas = vendasLojas + vendasCreditos;
   const custoCompra = sum(orders, null, "purchase_amount");
   const frete = sum(orders, null, "shipping_cost");
   const alfandega = sum(orders, null, "import_tax");
@@ -235,8 +244,8 @@ export function financeSlices(
   };
   for (const order of orders) {
     if (order.flow === "loja_nova" || order.flow === "encomenda") {
-      put("loja-antiga", "Loja antiga", order);
       if (isSheetLojaNova(order)) put("loja-nova", "Loja nova", order);
+      else put("loja-antiga", "Loja antiga", order);
       continue;
     }
     put(`flow:${order.flow}`, EXTRA_FLOW[order.flow] ?? order.flow, order);

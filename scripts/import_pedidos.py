@@ -784,7 +784,7 @@ class Importer:
             if not order.get("origin"):
                 order["origin"] = clean_text(cell(row, 1))
             tracking = clean_text(cell(row, 3))
-            if tracking and not order.get("tracking_code"):
+            if tracking and fold(tracking) != "feito" and not order.get("tracking_code"):
                 order["tracking_code"] = tracking
             # Only fill empty money fields — never overwrite Financeiro / prior notas / Tray values.
             # A coluna Taxa da nota é a alfândega, não a taxa da máquina.

@@ -2,8 +2,7 @@ import Link from "next/link";
 import { saveGoal } from "@/app/(painel)/financeiro/actions";
 import { requireTeam } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { FINANCE_STATUS_OUT, financeSlices, marginOnComplete, monthSummary } from "@/lib/finance";
-import { nationalShipment } from "@/lib/order-rules";
+import { FINANCE_STATUS_OUT, financeSlices, isSheetLojaNova, marginOnComplete, monthSummary, needsImportTaxAmount } from "@/lib/finance";
 import { estimateLucroReal } from "@/lib/finance-lucro-real";
 import { refundTotal } from "@/lib/refunds";
 import { TaxQueue } from "./tax-queue";
@@ -24,6 +23,10 @@ function missingGaps(order: {
   sale_amount: unknown;
   purchase_amount: unknown;
   import_tax: unknown;
+  delivered?: boolean;
+  tracking_code?: string | null;
+  tracking_situation?: string | null;
+  tax_identified_at?: string | null;
   shipping_cost: unknown;
   origin?: string | null;
   label?: string | null;
@@ -31,7 +34,7 @@ function missingGaps(order: {
   if (asNumber(order.sale_amount) == null) return [];
   const gaps: Gap[] = [];
   if (asNumber(order.purchase_amount) == null) gaps.push("compra");
-  if (asNumber(order.import_tax) == null && !nationalShipment(order)) gaps.push("alfandega");
+  if (asNumber(order.import_tax) == null && needsImportTaxAmount(order)) gaps.push("alfandega");
   if (asNumber(order.shipping_cost) == null) gaps.push("envio");
   return gaps;
 }
@@ -84,7 +87,7 @@ export default async function FinanceiroPage({
   }
   const icmsCreditFactor = params.icms === "70" ? 0.7 : 1;
   const sql = db();
-  const [goals, monthRows, refundMonths] = await Promise.all([
+  const [goals, monthRows, cashMonths] = await Promise.all([
     sql<{ month: string; target_amount: string }[]>`
       select month, target_amount from ctl_monthly_goals order by month desc
     `,
@@ -98,6 +101,8 @@ export default async function FinanceiroPage({
       select distinct date_trunc('month', done_date)::date as month
       from ctl_cancellations where done_date is not null
         and coalesce(status, '') !~* 'aguard|pendente'
+      union
+      select distinct date_trunc('month', tax_paid_date)::date from ctl_orders where tax_paid_date is not null
     `,
   ]);
   const months = [
@@ -105,7 +110,7 @@ export default async function FinanceiroPage({
       [
         ...goals.map((goal) => String(goal.month).slice(0, 7)),
         ...monthRows.map((row) => String(row.finance_month).slice(0, 7)),
-        ...refundMonths.map((row) => String(row.month).slice(0, 7)),
+        ...cashMonths.map((row) => String(row.month).slice(0, 7)),
       ].filter((month) => /^\d{4}-\d{2}$/.test(month)),
     ),
   ].sort((a, b) => b.localeCompare(a));
@@ -118,7 +123,7 @@ export default async function FinanceiroPage({
   const nextMonthDate = new Date(`${monthDate}T00:00:00Z`);
   nextMonthDate.setUTCMonth(nextMonthDate.getUTCMonth() + 1);
   const monthEnd = nextMonthDate.toISOString().slice(0, 10);
-  const [orders, refunds] = await Promise.all([sql<
+  const [orders, refunds, [taxPayments]] = await Promise.all([sql<
     {
       id: string;
       label: string | null;
@@ -134,12 +139,15 @@ export default async function FinanceiroPage({
       payment_fee: string | null;
       shipping_cost: string | null;
       import_tax: string | null;
+      delivered: boolean;
+      tracking_code: string | null;
+      tracking_situation: string | null;
       tax_identified_at: string | null;
       gain_amount: string | null;
     }[]
   >`
     select id, label, order_key, flow, origin, reference, product_name, sourcing_status, purchased,
-      sale_amount, purchase_amount, payment_fee, shipping_cost, import_tax, tax_identified_at, gain_amount
+      sale_amount, purchase_amount, payment_fee, shipping_cost, import_tax, tax_identified_at, gain_amount, delivered, tracking_code, tracking_situation
     from ctl_orders
     where finance_month = ${monthDate}
       and coalesce(commercial_status, '') !~* ${FINANCE_STATUS_OUT}
@@ -153,6 +161,10 @@ export default async function FinanceiroPage({
     select done_date, amount from ctl_cancellations
     where done_date >= ${monthDate} and done_date < ${monthEnd}
       and coalesce(status, '') !~* 'aguard|pendente'
+  `, sql<{ total: string; count: number }[]>`
+    select coalesce(sum(import_tax), 0)::text as total, count(import_tax)::int as count
+    from ctl_orders
+    where tax_paid and tax_paid_date >= ${monthDate}::date and tax_paid_date < ${monthEnd}::date
   `]);
   const summary = monthSummary(orders ?? [], asNumber(goal?.target_amount), selected);
   const slices = financeSlices(orders ?? [], selected);
@@ -222,7 +234,7 @@ export default async function FinanceiroPage({
           <p className="num mt-2 text-3xl font-medium tracking-tight">{brl(summary.vendasLojas)}</p>
           <p className="mt-1 text-sm text-muted">
             {storeLine ? `${storeLine}. ` : ""}
-            O total soma a loja nova de novo, como o cabeçalho da planilha.
+            Cada pedido entra uma vez no total.
           </p>
         </article>
         <article className="card stat stat-cost">
@@ -251,7 +263,7 @@ export default async function FinanceiroPage({
         <section className="card overflow-x-auto">
           <h2 className="section-title">Por loja</h2>
           <p className="mt-1 text-sm text-muted">
-            Loja nova é a pronta entrega (NS Relógios). Loja antiga é a venda do mês inteiro e já inclui a loja nova. O total soma os dois, como o cabeçalho da planilha. Custo e lucro contam cada pedido uma vez.
+            O total das lojas soma as vendas de pronta entrega e sob encomenda.
           </p>
           <table className="mt-3">
             <thead>
@@ -405,7 +417,7 @@ export default async function FinanceiroPage({
           </tbody>
         </table>
         <p className="mt-3 text-sm text-muted">
-          Loja nova é a pronta entrega. Loja antiga já inclui essa venda. O resultado desconta compra, frete, alfândega e taxa uma vez sobre a loja antiga.
+          O resultado desconta compra, frete, alfândega e taxa de pagamento.
           {summary.vendasCreditos ? ` NS Créditos ${brl(summary.vendasCreditos)} entram no resultado e ficam fora da meta.` : ""}
         </p>
         {gaps.length ? (
@@ -417,6 +429,14 @@ export default async function FinanceiroPage({
         {negativeCosts ? <p className="mt-2 text-sm text-danger">Há {pedidos(negativeCosts)} com custo negativo registrado. Confira a origem e o sinal antes de validar este resultado.</p> : null}
       </section>
       </> : null}
+
+      {view === "resumo" ? (
+        <section className="card">
+          <h2 className="section-title">Taxas de importação pagas no mês</h2>
+          <p className="num mt-2 text-2xl">{brl(taxPayments.total)}</p>
+          <p className="mt-1 text-sm text-muted">{pedidos(taxPayments.count)} com valor e data de pagamento registrada.</p>
+        </section>
+      ) : null}
 
       {view === "impostos" ? (
       <section className="card overflow-x-auto">
@@ -615,7 +635,7 @@ export default async function FinanceiroPage({
                     {order.label || order.order_key}
                   </Link>
                 </td>
-                <td>{FLOW_LABEL[order.flow] || order.flow}</td>
+                <td>{["loja_nova", "encomenda"].includes(order.flow) ? (isSheetLojaNova(order) ? "Loja nova" : "Sob encomenda") : (FLOW_LABEL[order.flow] || order.flow)}</td>
                 <td>{order.reference || order.product_name || "—"}</td>
                 <td>{order.sourcing_status || (order.purchased ? "Comprado" : "—")}</td>
                 <td className="num">{brl(order.sale_amount)}</td>
@@ -623,7 +643,7 @@ export default async function FinanceiroPage({
                 <td className="num">{brl(order.payment_fee)}</td>
                 <td className="num">{brl(order.shipping_cost)}</td>
                 <td className="num">{brl(order.import_tax)}</td>
-                <td className="num">{brl(order.gain_amount)}</td>
+                <td className={`num ${(asNumber(order.gain_amount) ?? 0) < 0 ? "text-danger font-semibold" : ""}`}>{brl(order.gain_amount)}</td>
               </tr>
             ))}
           </tbody>

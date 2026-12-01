@@ -54,11 +54,13 @@ export async function setOrderTaxPaid(formData: FormData) {
   await requireTeam();
   const id = String(formData.get("id") ?? "");
   const raw = String(formData.get("tax_paid") ?? "");
+  const date = String(formData.get("tax_paid_date") ?? "");
+  if (raw === "true" && !/^\d{4}-\d{2}-\d{2}$/.test(date)) redirect("/financeiro?aba=taxas&erro=pedido");
   if (!validUuid(id) || !["true", "false"].includes(raw)) redirect("/financeiro?aba=taxas&erro=pedido");
   let result;
   try {
     result = await db()`
-      update ctl_orders set tax_paid = ${raw === "true"}
+      update ctl_orders set tax_paid = ${raw === "true"}, tax_paid_date = ${raw === "true" ? date : null}::date
       where id = ${id} and tax_identified_at is not null
     `;
   } catch {

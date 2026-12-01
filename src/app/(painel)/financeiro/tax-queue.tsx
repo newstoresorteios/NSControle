@@ -15,9 +15,9 @@ export async function TaxQueue({ status, error, ok, month }: { status?: string; 
   const orders = await db()<Array<{
     id: string; order_key: string; label: string | null; product_name: string | null;
     tracking_code: string | null; import_tax: string | null; tax_paid: boolean;
-    tax_identified_at: string | null; finance_month: string | null;
+    tax_paid_date: string | null; tax_identified_at: string | null; finance_month: string | null;
   }>>`
-    select id, order_key, label, product_name, tracking_code, import_tax, tax_paid, tax_identified_at, finance_month::text
+    select id, order_key, label, product_name, tracking_code, import_tax, tax_paid, tax_paid_date::text, tax_identified_at, finance_month::text
     from ctl_orders where tax_identified_at is not null
     order by finance_month desc nulls last, tax_identified_at desc, order_key desc
   `;
@@ -80,11 +80,17 @@ export async function TaxQueue({ status, error, ok, month }: { status?: string; 
                   {order.import_tax != null ? <span className="text-xs text-muted">Atual: {brl(order.import_tax)}</span> : null}
                 </td>
                 <td>
-                  <form action={setOrderTaxPaid}>
+                  <form action={setOrderTaxPaid} className="flex min-w-48 flex-wrap gap-2">
                     <input type="hidden" name="id" value={order.id} />
-                    <input type="hidden" name="tax_paid" value={String(!order.tax_paid)} />
-                    <button className={order.tax_paid ? "no" : "ok"} type="submit">{order.tax_paid ? "Marcar não paga" : "Confirmar pagamento"}</button>
+                    <input type="hidden" name="tax_paid" value="true" />
+                    <input aria-label={`Data de pagamento da taxa do pedido ${order.order_key}`} type="date" name="tax_paid_date" defaultValue={order.tax_paid_date ?? ""} required />
+                    <button className="ok" type="submit">{order.tax_paid ? "Salvar data" : "Confirmar pagamento"}</button>
                   </form>
+                  {order.tax_paid ? <form action={setOrderTaxPaid}>
+                    <input type="hidden" name="id" value={order.id} />
+                    <input type="hidden" name="tax_paid" value="false" />
+                    <button className="no" type="submit">Marcar não paga</button>
+                  </form> : null}
                 </td>
               </tr>;
             })}

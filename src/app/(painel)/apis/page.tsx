@@ -15,14 +15,14 @@ export default async function ApisPage() {
           e corrigir o que já foi gravado: pedido, compra, estoque, nota e pagamentos.
           A base é o endereço deste painel. Quem já está logado aqui chama direto, sem token.
           Uma chamada de fora envia <span className="font-mono"> Authorization: Bearer </span>
-          com a senha abaixo.
+          com a credencial configurada no servidor.
         </p>
       </div>
       <section className="card">
         <h2 className="section-title">Senha de acesso</h2>
         <p className="mt-2 text-sm text-muted">Variável CLAUDE_API_TOKEN no servidor deste painel, na Vercel.</p>
         {token ? (
-          <p className="mt-3 overflow-x-auto whitespace-nowrap font-mono text-sm">{token}</p>
+          <p className="mt-3 overflow-x-auto whitespace-nowrap font-mono text-sm">{token.length > 4 ? `????${token.slice(-4)}` : "????"}</p>
         ) : (
           <p className="mt-3 text-sm">A senha ainda não está configurada neste servidor.</p>
         )}

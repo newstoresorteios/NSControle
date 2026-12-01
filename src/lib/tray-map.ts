@@ -207,7 +207,7 @@ function productLines(products: Array<Record<string, unknown>> | undefined): str
   if (!Array.isArray(products)) return [];
   return products
     .map((product) => {
-      const name = text(product.name) || text(product.reference);
+      const name = (text(product.name) || text(product.reference))?.replace(/<br\s*\/?>/gi, " ").trim();
       if (!name) return null;
       const quantity = Number(product.quantity);
       return Number.isInteger(quantity) && quantity > 1 ? `${quantity}x ${name}` : name;
@@ -227,10 +227,11 @@ function asBool(value: unknown): boolean | null {
   return null;
 }
 
-export function buildTrayDraft(complete: TrayComplete): TrayDraft | null {
+export function buildTrayDraft(complete: TrayComplete, store = ""): TrayDraft | null {
   const order = complete.order ?? {};
-  const key = orderKey(order.id);
-  if (!key) return null;
+  const id = orderKey(order.id);
+  if (!id) return null;
+  const key = store ? `${store}:${id}` : id;
   const payment = complete.payment ?? {};
   const shipping = complete.shipping ?? {};
   const customer = complete.customer ?? {};
@@ -285,7 +286,7 @@ export function buildTrayDraft(complete: TrayComplete): TrayDraft | null {
 
   return {
     order_key: key,
-    label: `Pedido ${key}`,
+    label: key === id ? `Pedido ${id}` : `Pedido ${id} · ${store}`,
     flow: "loja_nova",
     origin: null,
     product_name: lines[0]?.slice(0, 300) ?? null,
@@ -381,7 +382,14 @@ export function mergeTrayOrder(
   if (draft.product_name && !existing.product_name) row.product_name = draft.product_name;
   if (draft.reference && (!sheetOwned || !existing.reference)) row.reference = draft.reference;
   const incomingStatus = statusFromStore(draft.commercial_status);
-  if (incomingStatus && !existing.commercial_status) row.commercial_status = incomingStatus;
+  const confirmsPendingPayment = draft.sale_amount != null &&
+    (incomingStatus === "A ENVIAR" || incomingStatus === "A ENVIAR VINDI") &&
+    /^(AGUARDANDO|PENDENTE$|EM MONITORAMENTO$)/i.test(existing.commercial_status ?? "");
+  if (draft.cancelled && draft.commercial_status) {
+    row.commercial_status = draft.commercial_status;
+  } else if (incomingStatus && (!existing.commercial_status || confirmsPendingPayment || !sheetOwned)) {
+    row.commercial_status = incomingStatus;
+  }
   if (draft.sale_explicit) row.sale_amount = draft.sale_amount;
   if (draft.payment_date && (!sheetOwned || !existing.payment_date)) row.payment_date = draft.payment_date;
   if (!existing.purchase_date && draft.purchase_date) row.purchase_date = draft.purchase_date;

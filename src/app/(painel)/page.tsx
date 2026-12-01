@@ -147,6 +147,10 @@ export default async function HomePage({
     sql<{
       finance_month: string;
       flow: string;
+      delivered: boolean;
+      tracking_code: string | null;
+      tracking_situation: string | null;
+      tax_identified_at: string | null;
       order_key: string;
       label: string | null;
       origin: string | null;
@@ -160,6 +164,7 @@ export default async function HomePage({
       import_tax: string | null;
     }[]>`
       select finance_month, flow, order_key, label, origin, commercial_status, data_source, payment_date,
+        delivered, tracking_code, tracking_situation, tax_identified_at,
         sale_amount, purchase_amount, payment_fee, shipping_cost, import_tax
       from ctl_orders
       where finance_month is not null
@@ -257,7 +262,7 @@ export default async function HomePage({
                   : "Meta do mês ainda não definida."}
                 {summary.vendasCreditos ? ` NS Créditos ${brl(summary.vendasCreditos)} entram no resultado.` : ""}
                 {` Entram os pedidos com venda lançada, inclusive Aguardando Vindi. Fora da conta: cancelado e aguardando pagamento. Taxa informada em ${withFee} de ${salesCount}.`}
-                {" Loja nova é a pronta entrega (NS Relógios). Loja antiga é a venda do mês inteiro e já inclui a loja nova. O total soma os dois, como o cabeçalho da planilha. O lucro desconta o custo uma vez."}
+                {" O total das lojas soma as vendas de pronta entrega e sob encomenda."}
               </p>
             </div>
             <Link className="button secondary" href={`/financeiro?month=${selected}`}>

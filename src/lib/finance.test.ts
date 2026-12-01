@@ -61,7 +61,7 @@ test("agosto só com encomenda fecha como o cabeçalho da planilha", () => {
   close(summary.percentual, 0.0956);
   assert.equal(summary.semCompra, 1);
   assert.equal(summary.semTaxa, 0);
-  assert.equal(summary.semAlfandega, 1);
+  assert.equal(summary.semAlfandega, 0);
   assert.equal(summary.semEnvio, 1);
   close(summary.mediaVenda, 133854.72);
   close(summary.mediaTaxa, 27090.48);
@@ -112,7 +112,7 @@ test("pronta entrega e origem Brasil não entram na conta de alfândega", () => 
   const orders: MoneyOrder[] = [
     { flow: "loja_nova", origin: "Pronta entrega", sale_amount: 200, purchase_amount: 80, payment_fee: null, shipping_cost: 15, import_tax: null },
     { flow: "loja_nova", origin: "Brasil", sale_amount: 100, purchase_amount: 40, payment_fee: null, shipping_cost: 10, import_tax: null },
-    { flow: "loja_nova", origin: "Europa", sale_amount: 300, purchase_amount: null, payment_fee: null, shipping_cost: null, import_tax: null },
+    { flow: "loja_nova", origin: "Europa", tracking_code: "LX557179129ES", delivered: true, sale_amount: 300, purchase_amount: null, payment_fee: null, shipping_cost: null, import_tax: null },
   ];
   const summary = monthSummary(orders, null, "2026-11", new Date(2026, 10, 18));
   assert.equal(summary.semAlfandega, 1);
@@ -151,12 +151,12 @@ test("cabeçalho soma a loja nova de novo sobre a loja antiga", () => {
   ];
   const summary = monthSummary(orders, 1_400, "2026-11", new Date(2026, 10, 10));
   close(summary.vendasLoja, 289);
-  close(summary.vendasEncomenda, 1_219);
-  close(summary.vendasLojas, 1_508);
+  close(summary.vendasEncomenda, 930);
+  close(summary.vendasLojas, 1_219);
   close(summary.vendas, 1_219);
   close(summary.resultado, 719);
-  close(summary.percentual, 1_508 / 1_400);
-  close(summary.falta, 1_400 - 1_508);
+  close(summary.percentual, 1_219 / 1_400);
+  close(summary.falta, 1_400 - 1_219);
 });
 
 test("separa loja nova e loja antiga como o cabeçalho da planilha", () => {
@@ -172,18 +172,18 @@ test("separa loja nova e loja antiga como o cabeçalho da planilha", () => {
   close(slices[0].summary.frete, 5);
   close(slices[0].summary.resultado, 45);
   assert.equal(slices[0].complete.count, 0);
-  close(slices[1].summary.vendas, 170);
+  close(slices[1].summary.vendas, 120);
   close(slices[1].summary.custoCompra, 48);
-  close(slices[1].summary.frete, 15);
+  close(slices[1].summary.frete, 10);
   close(slices[1].summary.alfandega, 0);
-  close(slices[1].summary.custoTotal, 63);
-  close(slices[1].summary.resultado, 107);
+  close(slices[1].summary.custoTotal, 58);
+  close(slices[1].summary.resultado, 62);
   close(slices[1].complete.margem, 62 / 120);
   close(slices[1].complete.mediaGanhos, 31);
   const total = monthSummary(orders, null, "2026-11", new Date(2026, 10, 10));
   close(total.vendasLoja, 50);
-  close(total.vendasEncomenda, 170);
-  close(total.vendasLojas, 220);
+  close(total.vendasEncomenda, 120);
+  close(total.vendasLojas, 170);
   close(total.vendas, 170);
   close(total.custoCompra, 48);
   close(total.frete, 15);

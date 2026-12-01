@@ -271,8 +271,8 @@ async function pullOne(key: string, listedModified: unknown) {
     `/internal/orders/${ref.id}/complete`,
     ref.store ? { store: ref.store } : undefined,
   );
-  const draft = buildTrayDraft(complete as TrayComplete);
-  if (!draft) return { upserted: false, cancellation: false, payment_fee: null as number | null };
+  const draft = buildTrayDraft(complete as TrayComplete, ref.store);
+  if (!draft || draft.order_key !== key) return { upserted: false, cancellation: false, payment_fee: null as number | null };
   if (!draft.tray_modified_at) draft.tray_modified_at = trayTimeIso(listedModified);
   const existing = await findOrder(key);
   const orderId = await writeOrder(existing, draft);
@@ -282,13 +282,23 @@ async function pullOne(key: string, listedModified: unknown) {
       values (${orderId}, ${sql.json(trayRecipient(complete))})
       on conflict (order_id) do update set recipient = excluded.recipient, updated_at = now()`;
   }
-  const cancellation = await writeCancellation(draft, orderId);
   if (draft.tracking_code && orderId) {
     await db()`
       update ctl_inventory_items set order_id = ${orderId}
       where tracking_code = ${draft.tracking_code} and order_id is null
+        and (select count(*) from ctl_inventory_items where tracking_code = ${draft.tracking_code}) = 1
     `;
   }
+  const products = (complete as TrayComplete).products;
+  if (orderId && draft.order_key.startsWith("1490060:") && !draft.cancelled &&
+      draft.sale_amount != null && products?.length === 1 && Number(products[0].quantity) === 1) {
+    await db()`
+      update ctl_inventory_items as item set status = 'Vendido'
+      where item.order_id = ${orderId} and item.status in ('Disponível', 'Em negociação')
+        and (select count(*) from ctl_inventory_items where order_id = ${orderId}) = 1
+    `;
+  }
+  const cancellation = await writeCancellation(draft, orderId);
   return { upserted: true, cancellation, payment_fee: draft.payment_fee };
 }
 
