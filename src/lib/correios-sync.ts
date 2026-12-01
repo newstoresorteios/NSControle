@@ -69,7 +69,8 @@ async function codesAt(offset: number) {
              min(tracking_event_at) as event_at
       from ctl_orders
       where delivered = false
-        and tracking_code ~ '^[A-Za-z]{2}[0-9]{9}[A-Za-z]{2}$'
+        and btrim(tracking_code) ~ '^[A-Za-z]{2}[0-9]{9}[A-Za-z]{2}$'
+        and coalesce(commercial_status, '') !~* 'cancel'
       group by 1
     ) codes
     order by event_at asc nulls first, tracking_code
@@ -111,6 +112,7 @@ export async function runCorreiosSync(options?: { force?: boolean }): Promise<Co
           update ctl_orders
           set tracking_checked_at = now()
           where delivered = false
+            and coalesce(commercial_status, '') !~* 'cancel'
             and upper(trim(tracking_code)) = ${object.code}
         `;
         if (!object.event) {
@@ -140,6 +142,7 @@ export async function runCorreiosSync(options?: { force?: boolean }): Promise<Co
               else commercial_status
             end
           where delivered = false
+            and coalesce(commercial_status, '') !~* 'cancel'
             and upper(trim(tracking_code)) = ${object.code}
             and (tracking_event_at is null or tracking_event_at < ${status.tracking_event_at}::timestamptz)
         `;
@@ -153,8 +156,11 @@ export async function runCorreiosSync(options?: { force?: boolean }): Promise<Co
     return report;
   } catch (error) {
     const limited = error instanceof CorreiosRequestError && error.status === 429;
-    if (!limited) console.error("correios sync", error instanceof Error ? error.message : "erro");
-    await finish(limited ? "limite" : "erro", limited ? "limite" : "erro", nextCursor, report).catch(() => undefined);
+    const failure = error instanceof CorreiosRequestError ? `${error.code}:${error.status}`
+      : error instanceof Error && error.name === "TimeoutError" ? "timeout"
+      : error instanceof TypeError ? "conexao" : "erro";
+    if (!limited) console.error("correios sync", failure);
+    await finish(limited ? "limite" : "erro", failure, nextCursor, report).catch(() => undefined);
     return { ...report, ok: false, reason: limited ? "limite" : "erro" };
   }
 }
