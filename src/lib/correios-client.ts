@@ -27,7 +27,7 @@ export function correiosEnv() {
   return {
     apiUrl: env("CORREIOS_API_URL") || "https://api.correios.com.br",
     usuario: env("CORREIOS_API_USER", "CORREIOS_API_USUARIO", "CORREIOS_USUARIO"),
-    senha: env("CORREIOS_API_TOKEN", "CORREIOS_API_SENHA", "CORREIOS_SENHA"),
+    senha: env("CORREIOS_API_ACCESS_CODE", "CORREIOS_API_TOKEN", "CORREIOS_API_SENHA", "CORREIOS_SENHA"),
     cartao: env("CORREIOS_API_CARTAO", "CORREIOS_CARTAO"),
     contrato: env("CORREIOS_API_CONTRATO", "CORREIOS_CONTRATO"),
     dr: env("CORREIOS_API_DR", "CORREIOS_DR"),

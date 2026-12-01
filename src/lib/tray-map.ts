@@ -385,12 +385,15 @@ export function mergeTrayOrder(
   const confirmsPendingPayment = draft.sale_amount != null &&
     (incomingStatus === "A ENVIAR" || incomingStatus === "A ENVIAR VINDI") &&
     /^(AGUARDANDO|PENDENTE$|EM MONITORAMENTO$)/i.test(existing.commercial_status ?? "");
+  const confirmedShipment = existing.sale_amount != null && Boolean(existing.payment_date) &&
+    (existing.delivered || STORE_STATUS_SKIP.has(existing.commercial_status ?? ""));
+  const contradictsShipment = confirmedShipment && draft.sale_explicit && draft.sale_amount == null;
   if (draft.cancelled) {
     row.commercial_status = "CANCELADO";
-  } else if (incomingStatus && (!existing.commercial_status || confirmsPendingPayment || !sheetOwned)) {
+  } else if (!contradictsShipment && incomingStatus && (!existing.commercial_status || confirmsPendingPayment || !sheetOwned)) {
     row.commercial_status = incomingStatus;
   }
-  if (draft.sale_explicit) row.sale_amount = draft.sale_amount;
+  if (draft.sale_explicit && (draft.cancelled || !contradictsShipment)) row.sale_amount = draft.sale_amount;
   if (draft.payment_date && (!sheetOwned || !existing.payment_date)) row.payment_date = draft.payment_date;
   if (!existing.purchase_date && draft.purchase_date) row.purchase_date = draft.purchase_date;
   if (draft.shipping_cost != null && (existing.shipping_cost == null || existing.shipping_cost === "")) {
@@ -403,7 +406,7 @@ export function mergeTrayOrder(
   if (draft.tracking_code && (!sheetOwned || !existing.tracking_code)) row.tracking_code = draft.tracking_code;
   if (draft.delivered) row.delivered = true;
   else if (draft.cancelled) row.delivered = false;
-  const keepMonth = existing.finance_month && existing.data_source !== "tray";
+  const keepMonth = existing.finance_month && (existing.data_source !== "tray" || (contradictsShipment && !draft.cancelled));
   if (!keepMonth && draft.finance_month && existing.finance_month !== draft.finance_month) {
     row.finance_month = draft.finance_month;
     row.finance_month_key = monthKey(draft.finance_month);

@@ -40,7 +40,7 @@ export async function saveOrderImportTax(formData: FormData) {
   try {
     result = await db()`
       update ctl_orders set import_tax = ${amount.value}
-      where id = ${id} and tax_identified_at is not null
+      where id = ${id} and (tax_identified_at is not null or tax_paid)
     `;
   } catch {
     redirect("/financeiro?aba=taxas&erro=valor");
@@ -60,8 +60,11 @@ export async function setOrderTaxPaid(formData: FormData) {
   let result;
   try {
     result = await db()`
-      update ctl_orders set tax_paid = ${raw === "true"}, tax_paid_date = ${raw === "true" ? date : null}::date
-      where id = ${id} and tax_identified_at is not null
+      update ctl_orders set
+        tax_identified_at = coalesce(tax_identified_at, now()),
+        tax_paid = ${raw === "true"},
+        tax_paid_date = ${raw === "true" ? date : null}::date
+      where id = ${id} and (tax_identified_at is not null or tax_paid)
     `;
   } catch {
     redirect("/financeiro?aba=taxas&erro=pedido");

@@ -76,7 +76,7 @@ export function taxQueueStatus(order: {
   import_tax: string | number | null;
   tax_paid: boolean;
 }): TaxQueueStatus | null {
-  if (!order.tax_identified_at) return null;
   if (order.tax_paid) return "paga";
+  if (!order.tax_identified_at) return null;
   return order.import_tax == null ? "sem_valor" : "a_pagar";
 }

@@ -414,3 +414,30 @@ test("cancelamento da Tray prevalece sobre o rótulo comercial retornado", () =>
   assert.equal(draft.sale_amount, null);
   assert.equal(mergeTrayOrder(null, draft).row.commercial_status, "CANCELADO");
 });
+
+test("preserva a venda paga e enviada quando a Tray omite a confirmação do pagamento", () => {
+  const paidDraft = buildTrayDraft(paid);
+  const conflicting = buildTrayDraft({
+    order: { id: 1200, status: "AGUARDANDO PAGAMENTO", total: 100, has_payment: false, date: "2026-12-01" },
+  });
+  assert.ok(paidDraft);
+  assert.ok(conflicting);
+  const existing = {
+    ...mergeTrayOrder(null, paidDraft).row,
+    id: "row",
+    commercial_status: "ENVIADO",
+    sale_amount: 100,
+    payment_date: "2026-11-01",
+    finance_month: "2026-11-01",
+  } as StoredOrder;
+
+  const merged = mergeTrayOrder(existing, conflicting).row;
+  assert.equal(merged.sale_amount, undefined);
+  assert.equal(merged.commercial_status, undefined);
+  assert.equal(merged.finance_month, undefined);
+
+  const cancelled = { ...conflicting, cancelled: true, commercial_status: "CANCELADO" };
+  const removed = mergeTrayOrder(existing, cancelled).row;
+  assert.equal(removed.sale_amount, null);
+  assert.equal(removed.commercial_status, "CANCELADO");
+});

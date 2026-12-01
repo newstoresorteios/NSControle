@@ -9,6 +9,7 @@ const filters: Array<{ key: string; label: string }> = [
   { key: "sem_valor", label: "Sem valor" },
   { key: "a_pagar", label: "A pagar" },
   { key: "paga", label: "Pagas" },
+  { key: "sem_data", label: "Pagas sem data" },
 ];
 
 export async function TaxQueue({ status, error, ok, month }: { status?: string; error?: string; ok?: string; month?: string }) {
@@ -18,7 +19,7 @@ export async function TaxQueue({ status, error, ok, month }: { status?: string; 
     tax_paid_date: string | null; tax_identified_at: string | null; finance_month: string | null;
   }>>`
     select id, order_key, label, product_name, tracking_code, import_tax, tax_paid, tax_paid_date::text, tax_identified_at, finance_month::text
-    from ctl_orders where tax_identified_at is not null
+    from ctl_orders where tax_identified_at is not null or tax_paid
     order by finance_month desc nulls last, tax_identified_at desc, order_key desc
   `;
   const months = [...new Set(orders.map((order) => (order.finance_month ? String(order.finance_month).slice(0, 7) : "")).filter(Boolean))];
@@ -27,7 +28,9 @@ export async function TaxQueue({ status, error, ok, month }: { status?: string; 
     const key = order.finance_month ? String(order.finance_month).slice(0, 7) : "";
     return selected === "sem" ? !key : key === selected;
   });
-  const filtered = inMonth.filter((order) => !status || taxQueueStatus(order) === status);
+  const filtered = inMonth.filter((order) => status === "sem_data"
+    ? order.tax_paid && !order.tax_paid_date
+    : !status || taxQueueStatus(order) === status);
   return (
     <div className="grid gap-4">
       <div>
@@ -70,7 +73,7 @@ export async function TaxQueue({ status, error, ok, month }: { status?: string; 
                 <td><Link className="underline" href={`/pedidos/${order.id}`}>{order.label || order.order_key}</Link></td>
                 <td>{order.product_name || "—"}</td>
                 <td>{order.tracking_code || "—"}</td>
-                <td>{queueStatus === "sem_valor" ? "Pendente de valor" : queueStatus === "paga" ? "Paga" : "A pagar"}</td>
+                <td>{queueStatus === "sem_valor" ? "Pendente de valor" : queueStatus === "paga" || order.tax_paid ? (order.tax_paid_date ? "Paga" : "Paga sem data") : "A pagar"}</td>
                 <td>
                   <form action={saveOrderImportTax} className="flex min-w-48 gap-2">
                     <input type="hidden" name="id" value={order.id} />

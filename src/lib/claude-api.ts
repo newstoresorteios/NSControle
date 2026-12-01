@@ -531,7 +531,8 @@ export async function claudePost(body: Record<string, unknown>) {
   if (!order) return { status: 404, body: { ok: false, erro: "pedido_nao_encontrado" } };
   const [saved] = await sql`
     update ctl_orders set
-      payment_fee = coalesce(payment_fee, ${fee}),
+      payment_fee = case when coalesce(payment_fee, 0) = 0
+        then coalesce(${fee}::numeric, payment_fee) else payment_fee end,
       purchase_amount = coalesce(purchase_amount, ${purchase}),
       import_tax = coalesce(import_tax, ${tax}),
       shipping_cost = coalesce(shipping_cost, ${freight}),

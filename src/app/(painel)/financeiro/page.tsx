@@ -161,10 +161,16 @@ export default async function FinanceiroPage({
     select done_date, amount from ctl_cancellations
     where done_date >= ${monthDate} and done_date < ${monthEnd}
       and coalesce(status, '') !~* 'aguard|pendente'
-  `, sql<{ total: string; count: number }[]>`
-    select coalesce(sum(import_tax), 0)::text as total, count(import_tax)::int as count
+  `, sql<{ total: string; count: number; undated: number }[]>`
+    select
+      coalesce(sum(import_tax) filter (where tax_paid_date is not null), 0)::text as total,
+      count(import_tax) filter (where tax_paid_date is not null)::int as count,
+      count(*) filter (where tax_paid_date is null)::int as undated
     from ctl_orders
-    where tax_paid and tax_paid_date >= ${monthDate}::date and tax_paid_date < ${monthEnd}::date
+    where tax_paid and (
+      (tax_paid_date >= ${monthDate}::date and tax_paid_date < ${monthEnd}::date)
+      or (tax_paid_date is null and finance_month = ${monthDate}::date)
+    )
   `]);
   const summary = monthSummary(orders ?? [], asNumber(goal?.target_amount), selected);
   const slices = financeSlices(orders ?? [], selected);
@@ -435,6 +441,11 @@ export default async function FinanceiroPage({
           <h2 className="section-title">Taxas de importação pagas no mês</h2>
           <p className="num mt-2 text-2xl">{brl(taxPayments.total)}</p>
           <p className="mt-1 text-sm text-muted">{pedidos(taxPayments.count)} com valor e data de pagamento registrada.</p>
+          {taxPayments.undated > 0 ? (
+            <Link className="mt-2 inline-block text-sm underline" href={`/financeiro?aba=taxas&month=${selected}&status=sem_data`}>
+              {pedidos(taxPayments.undated)} deste mês de venda com taxa marcada como paga, sem data
+            </Link>
+          ) : null}
         </section>
       ) : null}
 

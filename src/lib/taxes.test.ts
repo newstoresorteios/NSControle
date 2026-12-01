@@ -36,5 +36,6 @@ test("a aba de alfândega agrupa o status gravado pelo robô", () => {
 
 test("entering an amount does not imply payment", () => {
   assert.equal(taxQueueStatus({ tax_identified_at: "2026-10-16", import_tax: "100", tax_paid: false }), "a_pagar");
+  assert.equal(taxQueueStatus({ tax_identified_at: null, import_tax: "100", tax_paid: true }), "paga");
   assert.equal(taxQueueStatus({ tax_identified_at: "2026-10-16", import_tax: "100", tax_paid: true }), "paga");
 });

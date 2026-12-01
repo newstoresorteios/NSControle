@@ -103,4 +103,4 @@ Esse caminho aceita `CRON_SECRET` ou `TRAY_SYNC_SECRET` no Bearer e usa a conex�
 
 ## Rastreio (Correios)
 
-Com `CORREIOS_USUARIO`, `CORREIOS_SENHA` (código de acesso das APIs no CWS) e `CORREIOS_CARTAO`, o painel grava o último evento em `tracking_correios` e classifica a fila: alfândega, devolução, problema, sem retorno ou em trânsito. A API só responde objetos do contrato de postagem. Valor da taxa e dados de pagamento não vêm dessa consulta.
+Com `CORREIOS_API_USER`, `CORREIOS_API_ACCESS_CODE` (código de acesso das APIs no CWS) e `CORREIOS_API_CARTAO`, o painel grava o último evento em `tracking_correios` e classifica a fila: alfândega, devolução, problema, sem retorno ou em trânsito. A API só responde objetos do contrato de postagem. Valor da taxa e dados de pagamento não vêm dessa consulta.
