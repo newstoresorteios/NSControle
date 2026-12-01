@@ -128,7 +128,7 @@ function sum(orders: MoneyOrder[], flow: string | null, field: keyof MoneyOrder)
 function average(orders: MoneyOrder[], field: keyof MoneyOrder) {
   const values = orders
     .map((order) => asNumber(order[field]))
-    .filter((value): value is number => value != null);
+    .filter((value): value is number => value != null && (field !== "payment_fee" || value !== 0));
   if (!values.length) return null;
   return values.reduce((total, value) => total + value, 0) / values.length;
 }
@@ -140,7 +140,9 @@ export function needsImportTaxAmount(order: Pick<MoneyOrder, "order_key" | "labe
 
 function missing(orders: MoneyOrder[], field: keyof MoneyOrder) {
   return orders.filter((order) => {
-    if (asNumber(order.sale_amount) == null || asNumber(order[field]) != null) return false;
+    if (asNumber(order.sale_amount) == null) return false;
+    const value = asNumber(order[field]);
+    if (value != null && (field !== "payment_fee" || value !== 0)) return false;
     if (field === "import_tax" && !needsImportTaxAmount(order)) return false;
     return true;
   }).length;

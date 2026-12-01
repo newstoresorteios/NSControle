@@ -192,3 +192,15 @@ test("separa loja nova e loja antiga como o cabeçalho da planilha", () => {
     total.vendasLojas,
   );
 });
+
+test("taxa zero do gateway fica pendente e sai da média de tarifas", () => {
+  const rows = [
+    { ...blank, flow: "loja_nova", sale_amount: 100, payment_fee: 0 },
+    { ...blank, flow: "loja_nova", sale_amount: 100, payment_fee: null },
+    { ...blank, flow: "loja_nova", sale_amount: 100, payment_fee: 15 },
+  ];
+  const summary = monthSummary(rows, null, "2026-11");
+  assert.equal(summary.semTaxa, 2);
+  assert.equal(summary.taxaMaquina, 15);
+  assert.equal(summary.mediaTaxa, 15);
+});

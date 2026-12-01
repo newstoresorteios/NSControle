@@ -148,6 +148,7 @@ export async function claudeGet(url: URL) {
       custo: cents(summary.custoTotal),
       lucro: cents(summary.resultado),
       sem_compra: summary.semCompra,
+      sem_taxa_pagamento: summary.semTaxa,
       sem_alfandega: summary.semAlfandega,
       sem_envio: summary.semEnvio,
       loja_nova: cents(summary.vendasLoja),
