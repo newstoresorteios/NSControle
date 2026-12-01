@@ -7,6 +7,7 @@ export type BiOrder = {
   status?: unknown;
   date?: unknown;
   total?: unknown;
+  payment_method_rate?: unknown;
 };
 
 export type BiShipment = {
@@ -65,6 +66,7 @@ export function draftFromBi(order: BiOrder, shipment?: BiShipment): TrayDraft | 
     payment: {
       has_payment: SALES.has(status),
       payment_date: SALES.has(status) ? order.date : null,
+      payment_method_rate: order.payment_method_rate,
     },
     customer: { name: text(order.customerName) },
     shipping: {

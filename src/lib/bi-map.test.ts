@@ -113,3 +113,15 @@ test("envio do BI não grava ENVIADO nem troca o status da ficha", () => {
   };
   assert.equal(applyBiDraft(existing, draft).row.commercial_status, undefined);
 });
+
+test("tarifa positiva da Tray passa do BI para pedidos novos e legados", () => {
+  const draft = draftFromBi({ ...sale, payment_method_rate: "14.52" });
+  assert.ok(draft);
+  assert.equal(applyBiDraft(null, draft).row.payment_fee, 14.52);
+  const existing = { ...applyBiDraft(null, draft).row, payment_fee: 0 } as StoredOrder;
+  assert.equal(applyBiDraft(existing, draft).row.payment_fee, 14.52);
+  assert.equal(applyBiDraft({ ...existing, payment_fee: 12 }, draft).row.payment_fee, undefined);
+  const absent = draftFromBi({ ...sale, payment_method_rate: "0.00" });
+  assert.ok(absent);
+  assert.equal(applyBiDraft(existing, absent).row.payment_fee, undefined);
+});

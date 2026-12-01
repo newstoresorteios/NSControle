@@ -8,7 +8,7 @@ const RECENT_LOOKBACK_DAYS = 10;
 const RECENT_COOLDOWN_MS = 25_000;
 const NUDGE_COOLDOWN_MS = 2 * 60 * 1000;
 const ORDER_COLUMNS =
-  "id, order_key, flow, finance_month, label, origin, product_name, reference, commercial_status, sale_amount, payment_date, purchase_date, tracking_code, delivered, data_source, tray_modified_at, shipping_cost";
+  "id, order_key, flow, finance_month, label, origin, product_name, reference, commercial_status, sale_amount, payment_date, purchase_date, tracking_code, delivered, data_source, tray_modified_at, shipping_cost, payment_fee";
 
 export type BiSyncReport = {
   ok: boolean;
@@ -23,8 +23,13 @@ function biUrl() {
 }
 
 async function biGet(path: string): Promise<unknown> {
-  const response = await fetch(new URL(path, `${biUrl()}/`), {
-    headers: { Accept: "application/json" },
+  const url = new URL(path, `${biUrl()}/`);
+  const token = url.protocol === "https:" && url.pathname === "/api/v1/orders"
+    ? process.env.TRAY_ADAPTER_TOKEN?.trim()
+    : null;
+  const response = await fetch(url, {
+    redirect: token ? "error" : "follow",
+    headers: { Accept: "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     cache: "no-store",
     signal: AbortSignal.timeout(50_000),
   });
@@ -172,7 +177,7 @@ export async function scheduleBiSync() {
 }
 
 function changed(existing: StoredOrder, row: Record<string, unknown>) {
-  for (const key of ["sale_amount", "commercial_status", "tracking_code", "delivered", "payment_date", "product_name", "finance_month", "data_source", "shipping_cost"] as const) {
+  for (const key of ["sale_amount", "commercial_status", "tracking_code", "delivered", "payment_date", "product_name", "finance_month", "data_source", "shipping_cost", "payment_fee"] as const) {
     if (!(key in row)) continue;
     const next = row[key];
     const previous = existing[key];

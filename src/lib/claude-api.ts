@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { API_CALLS } from "@/lib/api-catalog";
 import { FINANCE_STATUS_OUT, financeSlices, monthSummary } from "@/lib/finance";
 import { asNumber } from "@/lib/format";
+import { readSheetExpenses } from "@/lib/sheet-expenses";
 import { COMMERCIAL_STATUSES, INVENTORY_STATUSES, SOURCING_STATUSES, listedValue } from "@/lib/lists";
 import { oneCopy, validUuid } from "@/lib/operational";
 import { USER_EMAIL_HEADER, USER_ID_HEADER, requestUser } from "@/lib/request-user";
@@ -136,6 +137,7 @@ export async function claudeGet(url: URL) {
           or payment_date is not null
         )
     `;
+    const sheetExpenses = await readSheetExpenses(`${month}-01`);
     const summary = monthSummary(orders, null, month);
     const cents = (amount: number) => Number(amount.toFixed(2));
     return {
@@ -149,6 +151,18 @@ export async function claudeGet(url: URL) {
       lucro: cents(summary.resultado),
       sem_compra: summary.semCompra,
       sem_taxa_pagamento: summary.semTaxa,
+      taxas_e_envios_planilha: sheetExpenses ? {
+        taxa_pagamento: sheetExpenses.paymentFee,
+        frete: sheetExpenses.shipping,
+        alfandega: sheetExpenses.customs,
+        linhas_alfandega: sheetExpenses.customsEntries,
+        total: sheetExpenses.total,
+        total_por_pedido: cents(summary.taxas),
+        diferenca: cents(sheetExpenses.total - summary.taxas),
+        custo_com_encargos_planilha: cents(summary.custoCompra + sheetExpenses.total),
+        resultado_com_encargos_planilha: cents(summary.vendas - summary.custoCompra - sheetExpenses.total),
+        fonte: sheetExpenses.source,
+      } : null,
       sem_alfandega: summary.semAlfandega,
       sem_envio: summary.semEnvio,
       loja_nova: cents(summary.vendasLoja),

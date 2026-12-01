@@ -1,10 +1,12 @@
 import Link from "next/link";
-import { saveGoal } from "@/app/(painel)/financeiro/actions";
+import { refreshMonthPaymentFees, saveGoal } from "@/app/(painel)/financeiro/actions";
+import { SyncButton } from "@/components/sync-button";
 import { requireTeam } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { FINANCE_STATUS_OUT, financeSlices, isSheetLojaNova, marginOnComplete, monthSummary, needsImportTaxAmount } from "@/lib/finance";
 import { estimateLucroReal } from "@/lib/finance-lucro-real";
 import { refundTotal } from "@/lib/refunds";
+import { readSheetExpenses } from "@/lib/sheet-expenses";
 import { TaxQueue } from "./tax-queue";
 import { FLOW_LABEL, asNumber, brl, monthLabel, percent } from "@/lib/format";
 
@@ -78,6 +80,7 @@ export default async function FinanceiroPage({
     status?: string;
     ok?: string;
     icms?: string;
+    tarifas?: string;
   }>;
 }) {
   const params = await searchParams;
@@ -123,7 +126,7 @@ export default async function FinanceiroPage({
   const nextMonthDate = new Date(`${monthDate}T00:00:00Z`);
   nextMonthDate.setUTCMonth(nextMonthDate.getUTCMonth() + 1);
   const monthEnd = nextMonthDate.toISOString().slice(0, 10);
-  const [orders, refunds, [taxPayments]] = await Promise.all([sql<
+  const [orders, refunds, [taxPayments], sheetExpenses] = await Promise.all([sql<
     {
       id: string;
       label: string | null;
@@ -137,6 +140,7 @@ export default async function FinanceiroPage({
       sale_amount: string | null;
       purchase_amount: string | null;
       payment_fee: string | null;
+      payment_fee_check_status: string | null;
       shipping_cost: string | null;
       import_tax: string | null;
       delivered: boolean;
@@ -147,7 +151,7 @@ export default async function FinanceiroPage({
     }[]
   >`
     select id, label, order_key, flow, origin, reference, product_name, sourcing_status, purchased,
-      sale_amount, purchase_amount, payment_fee, shipping_cost, import_tax, tax_identified_at, gain_amount, delivered, tracking_code, tracking_situation
+      sale_amount, purchase_amount, payment_fee, payment_fee_check_status, shipping_cost, import_tax, tax_identified_at, gain_amount, delivered, tracking_code, tracking_situation
     from ctl_orders
     where finance_month = ${monthDate}
       and coalesce(commercial_status, '') !~* ${FINANCE_STATUS_OUT}
@@ -171,7 +175,7 @@ export default async function FinanceiroPage({
       (tax_paid_date >= ${monthDate}::date and tax_paid_date < ${monthEnd}::date)
       or (tax_paid_date is null and finance_month = ${monthDate}::date)
     )
-  `]);
+  `, readSheetExpenses(monthDate)]);
   const summary = monthSummary(orders ?? [], asNumber(goal?.target_amount), selected);
   const slices = financeSlices(orders ?? [], selected);
   const storeLine = slices
@@ -199,6 +203,15 @@ export default async function FinanceiroPage({
       return numeric != null && numeric < 0;
     }),
   ).length;
+  const ordersWithoutGatewayFee = orders.filter((order) => (asNumber(order.sale_amount) ?? 0) > 0 && !asNumber(order.payment_fee));
+  const checkedWithoutFee = ordersWithoutGatewayFee.filter((order) => order.payment_fee_check_status === "sem_tarifa").length;
+  const inconclusiveFeeChecks = ordersWithoutGatewayFee.filter((order) => order.payment_fee_check_status === "erro").length;
+  const feeNotice = {
+    ok: "Consulta do mês concluída.",
+    aguardando: "Já há uma sincronização em andamento.",
+    limite: "A Tray pausou as consultas por limite de requisições.",
+    indisponivel: "Não foi possível consultar a Tray.",
+  }[params.tarifas ?? ""];
   const gaps = [
     summary.semCompra ? `custo de compra em ${pedidos(summary.semCompra)}` : null,
     summary.semTaxa ? `taxa da máquina em ${pedidos(summary.semTaxa)}` : null,
@@ -244,7 +257,7 @@ export default async function FinanceiroPage({
           </p>
         </article>
         <article className="card stat stat-cost">
-          <p className="kicker">Custo</p>
+          <p className="kicker">Custo por pedido</p>
           <p className="num mt-2 text-3xl font-medium tracking-tight text-danger">{brl(summary.custoTotal)}</p>
           <dl className="mt-2 grid gap-1 text-sm">
             <div className="flex justify-between gap-3"><dt>Compra</dt><dd className="num">{brl(summary.custoCompra)}</dd></div>
@@ -258,12 +271,65 @@ export default async function FinanceiroPage({
           <p className={`num mt-2 text-3xl font-medium tracking-tight ${summary.resultado < 0 ? "text-danger" : "text-ok"}`}>
             {brl(summary.resultado)}
           </p>
-          <p className={`mt-1 text-sm ${summary.semCompra ? "text-warn" : "text-muted"}`}>
-            {summary.semCompra ? `Lucro parcial — ${pedidos(summary.semCompra)} sem compra. ` : ""}
+          <p className={`mt-1 text-sm ${gaps.length ? "text-warn" : "text-muted"}`}>
+            {gaps.length ? `Lucro parcial. Falta lançar ${gaps.join(", ")}. ` : ""}
             Margem dos pedidos completos {percent(complete.margem)}.
           </p>
         </article>
       </section>
+
+      {sheetExpenses ? (
+        <section className="card overflow-x-auto">
+          <h2 className="section-title">Taxas e envios no critério da planilha</h2>
+          <p className="mt-1 text-sm text-muted">{sheetExpenses.source}. A coluna da planilha soma os lançamentos do mês.</p>
+          <table className="mt-3">
+            <thead><tr><th>Encargo</th><th>Planilha</th><th>Pedidos do mês no sistema</th></tr></thead>
+            <tbody>
+              <tr>
+                <td>Taxa do gateway</td>
+                <td className="num">{sheetExpenses.paymentFee == null ? "Sem lançamentos" : brl(sheetExpenses.paymentFee)}</td>
+                <td className="num">{summary.semTaxa && summary.taxaMaquina === 0 ? "Sem dados da operadora" : brl(summary.taxaMaquina)}</td>
+              </tr>
+              <tr>
+                <td>Frete</td>
+                <td className="num">{sheetExpenses.shipping == null ? "Sem lançamentos" : brl(sheetExpenses.shipping)}</td>
+                <td className="num">{brl(summary.frete)}</td>
+              </tr>
+              <tr>
+                <td>Alfândega</td>
+                <td className="num">{brl(sheetExpenses.customs)} · {sheetExpenses.customsEntries} lançamentos</td>
+                <td className="num">{brl(summary.alfandega)}</td>
+              </tr>
+              <tr className="font-semibold">
+                <td>Total de taxas e envios</td>
+                <td className="num">{brl(sheetExpenses.total)}</td>
+                <td className="num">{brl(summary.taxas)}</td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="mt-3 text-sm text-muted">Diferença de encargos de {brl(sheetExpenses.total - summary.taxas)}. A planilha registra as cobranças de alfândega no bloco TAXAS, inclusive de pedidos anteriores, sem datas de pagamento.</p>
+          <p className="mt-2 text-sm">
+            Com as vendas e compras registradas no sistema, aplicar os encargos da planilha dá custo de <strong>{brl(summary.custoCompra + sheetExpenses.total)}</strong> e resultado parcial de <strong>{brl(summary.vendas - summary.custoCompra - sheetExpenses.total)}</strong>.
+          </p>
+        </section>
+      ) : null}
+
+      {summary.semTaxa > 0 ? (
+        <section className="card flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="section-title">Tarifas do gateway</h2>
+            <p className="mt-1 text-sm text-muted">
+              {pedidos(summary.semTaxa)} sem tarifa registrada. {checkedWithoutFee} com consulta sem tarifa na Tray.
+              {inconclusiveFeeChecks ? ` ${inconclusiveFeeChecks} com consulta inconclusiva.` : ""}
+            </p>
+            {feeNotice ? <p className="mt-1 text-sm" role="status">{feeNotice}</p> : null}
+          </div>
+          <form action={refreshMonthPaymentFees}>
+            <input type="hidden" name="month" value={selected} />
+            <SyncButton idle="Consultar tarifas do mês" pendingLabel="Consultando…" />
+          </form>
+        </section>
+      ) : null}
 
       {slices.length ? (
         <section className="card overflow-x-auto">

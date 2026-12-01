@@ -6,6 +6,7 @@ import { requireTeam } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { decimal, monthDate } from "@/lib/form";
 import { nonnegativeMoney, validUuid } from "@/lib/operational";
+import { runPaymentFeeRefresh } from "@/lib/tray-sync";
 
 export async function markOrderTaxed(formData: FormData) {
   await requireTeam();
@@ -90,4 +91,15 @@ export async function saveGoal(formData: FormData) {
   }
   revalidatePath("/financeiro");
   redirect(`/financeiro?month=${month.slice(0, 7)}`);
+}
+
+
+export async function refreshMonthPaymentFees(formData: FormData) {
+  await requireTeam();
+  const month = String(formData.get("month") ?? "");
+  if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) redirect("/financeiro");
+  const report = await runPaymentFeeRefresh({ force: true, month });
+  const status = report.reason === "aguardando" || report.reason === "limite" ? report.reason
+    : report.ok ? "ok" : "indisponivel";
+  redirect(`/financeiro?month=${month}&tarifas=${status}`);
 }

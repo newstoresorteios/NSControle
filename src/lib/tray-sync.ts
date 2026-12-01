@@ -7,7 +7,6 @@ import {
   buildTrayDraft,
   cancellationFromTray,
   mergeTrayOrder,
-  historicalFeeCursor,
   orderNeedsLoad,
   orderIdFromEvent,
   positiveGatewayFee,
@@ -49,7 +48,6 @@ type SyncState = {
   last_event_id: number;
   last_run_at: string | null;
   last_status: string | null;
-  fee_cursor: string | null;
 };
 
 type Progress = {
@@ -66,7 +64,6 @@ type Progress = {
   feesChecked: number;
   feesFilled: number;
   feesPending: number;
-  feeCursor: string | null;
 };
 
 function empty(reason: string, ok: boolean): SyncReport {
@@ -120,13 +117,7 @@ async function readState(): Promise<SyncState> {
     last_event_id: Number(data?.last_event_id) || 0,
     last_run_at: data?.last_run_at ? String(data.last_run_at) : null,
     last_status: data?.last_status ? String(data.last_status) : null,
-    fee_cursor: feeCursorOf(data?.last_report),
   };
-}
-
-function feeCursorOf(report: unknown): string | null {
-  if (!report || typeof report !== "object") return null;
-  return historicalFeeCursor((report as { fee_cursor?: unknown }).fee_cursor);
 }
 
 async function claim(force: boolean): Promise<SyncState | null> {
@@ -135,14 +126,17 @@ async function claim(force: boolean): Promise<SyncState | null> {
   const age = Number.isNaN(last) ? INTERVAL_MS : Date.now() - last;
   if (state.last_status === "running" && age < LOCK_MS) return null;
   if (!force && state.last_status === "ok" && age < INTERVAL_MS) return null;
-  if (!force && state.last_status === "limite" && age < 2 * 60 * 1000) return null;
-  await db()`
+  if (state.last_status === "limite" && age < 2 * 60 * 1000) return null;
+  const [claimed] = await db()`
     insert into ctl_tray_sync (id, last_status, last_run_at, last_error)
     values ('orders', 'running', now(), null)
     on conflict (id) do update
       set last_status = 'running', last_run_at = now(), last_error = null
+      where (ctl_tray_sync.last_status is distinct from 'running'
+        or ctl_tray_sync.last_run_at < now() - interval '90 seconds')
+      returning id
   `;
-  return state;
+  return claimed ? state : null;
 }
 
 async function finish(status: string, error: string | null, progress: Progress) {
@@ -156,7 +150,6 @@ async function finish(status: string, error: string | null, progress: Progress) 
     fees_checked: progress.feesChecked,
     fees_filled: progress.feesFilled,
     fees_pending: progress.feesPending,
-    fee_cursor: progress.feeCursor,
   };
   await db()`
     update ctl_tray_sync set
@@ -305,81 +298,65 @@ async function pullOne(key: string, listedModified: unknown) {
 const HISTORICAL_FEE_LIMIT = 25;
 const HISTORICAL_FEE_BUDGET_MS = 25_000;
 
-async function missingFeeKeys(limit: number, cursor: string | null) {
-  const load = (after: string | null, size: number) => db()<{ order_key: string; sort_key: string }[]>`
-    select order_key, sort_key
-    from (
-      select distinct on (order_key)
-        order_key,
-        coalesce(to_char(finance_month, 'YYYY-MM-DD'), '9999-12-31') || '|' || order_key as sort_key
-      from ctl_orders
-      where (payment_fee is null or payment_fee = 0)
-        and order_key ~ '^[0-9]+(:[0-9]+)?$'
-        and coalesce(commercial_status, '') !~* ${FINANCE_STATUS_OUT}
-        and (
-          data_source is distinct from 'tray'
-          or sale_amount is not null
-          or payment_date is not null
-        )
-      order by order_key, finance_month asc nulls last
-    ) missing
-    where (${after}::text is null or sort_key > ${after})
-    order by sort_key
-    limit ${size}
+async function refreshMissingFees(limit: number, deadlineAt: number, month?: string) {
+  const sql = db();
+  const monthStart = month ? `${month}-01` : null;
+  const pending = sql`
+    sale_amount > 0 and coalesce(payment_fee, 0) = 0
+    and flow in ('loja_nova', 'encomenda')
+    and order_key ~ '^((687890|1490060):)?[1-9][0-9]{0,9}$'
+    and coalesce(commercial_status, '') !~* ${FINANCE_STATUS_OUT}
+    and (${monthStart}::date is null or finance_month = ${monthStart}::date)
   `;
-  let rows: { order_key: string; sort_key: string }[] = await load(cursor, limit);
-  if (cursor && rows.length < limit) {
-    const seen = new Set(rows.map((row) => row.order_key));
-    const rest = await load(null, limit - rows.length);
-    rows = rows.concat(rest.filter((row) => !seen.has(row.order_key)));
-  }
-  return rows;
-}
-
-async function countMissingFees() {
-  const rows = await db()<{ total: number }[]>`
-    select count(distinct order_key)::int as total
+  const rows = await sql<{ id: string; order_key: string; sale_amount: string }[]>`
+    select id, order_key, sale_amount
     from ctl_orders
-    where (payment_fee is null or payment_fee = 0)
-      and order_key ~ '^[0-9]+(:[0-9]+)?$'
-      and coalesce(commercial_status, '') !~* ${FINANCE_STATUS_OUT}
-      and (
-        data_source is distinct from 'tray'
-        or sale_amount is not null
-        or payment_date is not null
-      )
+    where ${pending}
+      and (payment_fee_checked_at is null or payment_fee_checked_at <
+        now() - case when payment_fee_check_status = 'erro' then interval '1 day' else interval '30 days' end)
+    order by payment_fee_checked_at asc nulls first, finance_month desc nulls last, order_key, id
+    limit ${limit}
   `;
-  return rows[0]?.total ?? 0;
-}
-
-async function refreshMissingFees(limit: number, cursor: string | null, deadlineAt: number) {
-  const rows = await missingFeeKeys(limit, cursor);
   let filled = 0;
   let checked = 0;
   let failures = 0;
-  let nextCursor = cursor;
+  let limited = false;
   for (const row of rows) {
-    if (Date.now() >= deadlineAt) break;
     if (checked > 0) await pause();
     if (Date.now() >= deadlineAt) break;
     checked += 1;
-    nextCursor = row.sort_key;
+    const ref = trayOrderRef(row.order_key);
+    if (!ref) continue;
+    const store = ref.store || "687890";
+    let fee: number | null = null;
+    let status: "sem_tarifa" | "informada" | "erro" = "erro";
     try {
-      const result = await pullOne(row.order_key, null);
-      if (!result.upserted) failures += 1;
-      else if ((result.payment_fee ?? 0) > 0) filled += 1;
+      const complete = await trayGet(`/internal/orders/${ref.id}/complete`, { store }) as TrayComplete;
+      const draft = buildTrayDraft(complete, store);
+      if (draft?.order_key === `${store}:${ref.id}`
+        && !draft.cancelled && draft.cancel_amount === Number(row.sale_amount)) {
+        fee = draft.payment_fee;
+        status = fee == null ? "sem_tarifa" : "informada";
+      }
     } catch (error) {
-      if (isLimit(error)) throw error;
-      failures += 1;
+      if (isLimit(error)) {
+        checked -= 1;
+        limited = true;
+        break;
+      }
     }
+    if (status === "erro") failures += 1;
+    const saved = await sql`
+      update ctl_orders set
+        payment_fee = coalesce(${fee}::numeric, payment_fee),
+        payment_fee_checked_at = now(),
+        payment_fee_check_status = ${status}
+      where id = ${row.id} and sale_amount = ${row.sale_amount}::numeric and ${pending}
+    `;
+    if (fee != null) filled += saved.count;
   }
-  return {
-    checked,
-    filled,
-    failures,
-    pending: await countMissingFees(),
-    cursor: nextCursor,
-  };
+  const [count] = await sql<{ total: number }[]>`select count(*)::int as total from ctl_orders where ${pending}`;
+  return { checked, filled, failures, limited, pending: count.total };
 }
 
 async function take(progress: Progress, seen: Set<string>, key: string, modified: unknown) {
@@ -415,15 +392,14 @@ async function execute(state: SyncState, progress: Progress, today: string) {
 
   const feePass = await refreshMissingFees(
     HISTORICAL_FEE_LIMIT,
-    progress.feeCursor,
     Date.now() + HISTORICAL_FEE_BUDGET_MS,
   );
-  progress.upserted += feePass.checked - feePass.failures;
+  progress.upserted += feePass.filled;
   progress.failures += feePass.failures;
   progress.feesChecked = feePass.checked;
   progress.feesFilled = feePass.filled;
   progress.feesPending = feePass.pending;
-  progress.feeCursor = feePass.cursor;
+  if (feePass.limited) throw new TrayRequestError("limite", 429);
 
   const seen = new Set<string>();
   let events: Array<Record<string, unknown>> = [];
@@ -542,7 +518,6 @@ export async function runTraySync(options?: { force?: boolean }): Promise<SyncRe
     feesChecked: 0,
     feesFilled: 0,
     feesPending: 0,
-    feeCursor: state.fee_cursor,
   };
 
   try {
@@ -558,7 +533,7 @@ export async function runTraySync(options?: { force?: boolean }): Promise<SyncRe
   }
 }
 
-export async function runPaymentFeeRefresh(options?: { force?: boolean }): Promise<SyncReport> {
+export async function runPaymentFeeRefresh(options?: { force?: boolean; month?: string }): Promise<SyncReport> {
   if (!trayConfigured()) return empty("nao_configurado", false);
   let state: SyncState | null;
   try {
@@ -582,17 +557,16 @@ export async function runPaymentFeeRefresh(options?: { force?: boolean }): Promi
     feesChecked: 0,
     feesFilled: 0,
     feesPending: 0,
-    feeCursor: state.fee_cursor,
   };
   try {
-    const feePass = await refreshMissingFees(40, state.fee_cursor, Date.now() + 45_000);
+    const feePass = await refreshMissingFees(20, Date.now() + 25_000, options?.month);
     progress.fetched = feePass.checked;
-    progress.upserted = feePass.checked - feePass.failures;
+    progress.upserted = feePass.filled;
     progress.failures = feePass.failures;
     progress.feesChecked = feePass.checked;
     progress.feesFilled = feePass.filled;
     progress.feesPending = feePass.pending;
-    progress.feeCursor = feePass.cursor;
+    if (feePass.limited) throw new TrayRequestError("limite", 429);
     await finish("ok", null, progress);
     revalidatePath("/");
     revalidatePath("/pedidos");

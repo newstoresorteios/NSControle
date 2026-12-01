@@ -51,6 +51,8 @@ create table if not exists public.ctl_orders (
   sale_amount numeric(14,2),
   purchase_amount numeric(14,2),
   payment_fee numeric(14,2),
+  payment_fee_checked_at timestamptz,
+  payment_fee_check_status text,
   shipping_cost numeric(14,2),
   import_tax numeric(14,2),
   gain_amount numeric(14,2) generated always as (
@@ -85,6 +87,9 @@ create table if not exists public.ctl_orders (
   constraint ctl_orders_identity unique (order_key, flow, finance_month_key)
 );
 
+create index if not exists ctl_orders_pending_gateway_check_idx
+  on public.ctl_orders (finance_month, payment_fee_checked_at)
+  where sale_amount > 0 and coalesce(payment_fee, 0) = 0;
 create index if not exists ctl_orders_month_idx on public.ctl_orders (finance_month);
 create index if not exists ctl_orders_commercial_idx on public.ctl_orders (commercial_status);
 create index if not exists ctl_orders_situation_idx on public.ctl_orders (tracking_situation);
@@ -119,6 +124,17 @@ drop trigger if exists ctl_orders_block_enviado on public.ctl_orders;
 create trigger ctl_orders_block_enviado
 before insert or update on public.ctl_orders
 for each row execute function public.ctl_block_enviado_without_tracking();
+
+create table if not exists public.ctl_monthly_sheet_expenses (
+  month date primary key check (extract(day from month) = 1),
+  payment_fee numeric(14,2),
+  shipping_cost numeric(14,2),
+  import_tax numeric(14,2),
+  import_tax_entries integer not null check (import_tax_entries >= 0),
+  source text not null
+);
+
+alter table public.ctl_monthly_sheet_expenses enable row level security;
 
 create table if not exists public.ctl_monthly_goals (
   month date primary key,
